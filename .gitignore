@@ -1,0 +1,22 @@
+# Secretos y entorno local
+.env
+.venv/
+__pycache__/
+*.pyc
+
+# Resultados de las pruebas (JSON y SQL generados por main.py)
+salidas/
+
+# Informes originales: no se suben al repositorio
+*.doc
+*.docx
+*.pdf
+*.xls
+*.xlsx
+~$*
+
+# Editor / sistema
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

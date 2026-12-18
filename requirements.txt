@@ -1,0 +1,11 @@
+anthropic>=1.0
+boto3
+requests
+pdfplumber
+python-docx
+olefile
+openpyxl
+xlrd
+beautifulsoup4
+markdownify
+python-dotenv
