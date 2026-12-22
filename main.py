@@ -16,6 +16,8 @@ Reglas:
 - Se ignoran los temporales de Word (~$...). Si hay un PDF y un XML con el mismo nombre (Turquía),
   se procesa solo el PDF.
 - Antes de empezar se comprueba el token del backend: con el token vencido el modelo inventa IDs.
+- Si EXTRACCION_MONGO_URI está en .env, cada informe queda registrado en MongoDB (registro.py) con su estado y
+  el lote (EXTRACCION_LOTE). Los que ya figuran como "procesado" se saltan, salvo con --rehacer.
 """
 from __future__ import annotations
 
@@ -29,6 +31,7 @@ import extractores
 import extraer_campos
 import generar_sql
 import llm
+import registro
 
 CARPETA = Path(__file__).parent
 SALIDAS = CARPETA / "salidas"
@@ -128,18 +131,35 @@ def main():
     if not comprobar_token():
         sys.exit(1)
 
+    try:
+        reg = registro.Registro()
+    except registro.ErrorRegistro as e:
+        sys.exit(str(e))
+    print(f"Registro en MongoDB: lote {reg.lote}" if reg.activo else "Registro en MongoDB: desactivado (sin EXTRACCION_MONGO_URI)")
+
     secciones = json.loads(SECCIONES.read_text(encoding="utf-8"))
-    total, fallidos = 0.0, []
+    total, fallidos, saltados = 0.0, [], 0
     for i, archivo in enumerate(informes, 1):
-        print(f"[{i}/{len(informes)}] {archivo.parent.name}/{archivo.name}")
+        origen = f"{archivo.parent.name}/{archivo.name}"
+        print(f"[{i}/{len(informes)}] {origen}")
+        if not args.rehacer and reg.estado(origen) == registro.PROCESADO:
+            print("  ya figura como procesado en MongoDB, se salta (usa --rehacer para repetirlo)")
+            saltados += 1
+            continue
+        reg.marcar(origen, archivo.name, registro.PROCESANDO)
         try:
             total += procesar_informe(archivo, secciones, args.notas, args.rehacer)
+            reg.marcar(origen, archivo.name, registro.PROCESADO)
         except llm.anthropic.AuthenticationError:
+            reg.marcar(origen, archivo.name, registro.ERROR)
             sys.exit("La API key de Anthropic falta o no es válida (ANTHROPIC_API_KEY en .env).")
         except Exception as e:  # un informe con problemas no detiene el resto
             print(f"  FALLÓ: {type(e).__name__}: {e}")
+            reg.marcar(origen, archivo.name, registro.ERROR)
             fallidos.append(archivo.name)
-    print(f"\nListo: {len(informes) - len(fallidos)} de {len(informes)} informes, costo total US${total:.4f} (modelo {llm.MODELO})")
+    hechos = len(informes) - len(fallidos) - saltados
+    print(f"\nListo: {hechos} procesados, {saltados} saltados, {len(fallidos)} con error, de {len(informes)}."
+          f" Costo total US${total:.4f} (modelo {llm.MODELO})")
     if fallidos:
         print("Fallaron: " + ", ".join(fallidos))
 

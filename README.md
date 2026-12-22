@@ -75,6 +75,24 @@ de cada informe y el total.
   solo el PDF.
 - Si un informe falla, los demás siguen.
 
+## Registro en MongoDB
+
+Si `EXTRACCION_MONGO_URI` tiene valor, `main.py` registra cada informe en MongoDB (base `migracion_safety`, colección
+`informes`, configurables) con este formato:
+
+```json
+{ "_id": "EC MEXICO - Ago26/OPEN SOUND LATAM COLOMBIA SAS.doc", "nombre": "OPEN SOUND LATAM COLOMBIA SAS.doc", "estado": "procesado", "lote": 1 }
+```
+
+- `_id` es la carpeta + el archivo: el mismo valor que queda en `INFORME.UrlDocumento`.
+- `estado`: `procesando` al empezar, luego `procesado` o `error`. Un informe que quedó en `procesando` se cortó
+  a la mitad: vuelve a correrlo.
+- `lote`: el valor de `EXTRACCION_LOTE` (1, 2 o 3) de quien lo procesó.
+- Los informes que ya figuran como `procesado` se saltan en las siguientes corridas, aunque las haga otra persona.
+  Con `--rehacer` se procesan de nuevo.
+
+Sin URI, el script funciona igual y no registra nada.
+
 ## Ejecutar el SQL en DBeaver
 
 1. Abre el `.sql` en **una pestaña nueva**: las variables `@` quedan vivas en la sesión y se mezclarían con las
@@ -96,6 +114,7 @@ Las líneas `-- AVISO:` al inicio del script señalan valores que quedaron en NU
 | `extraer_campos.py` | Etapa A: texto del informe → JSON. También se puede usar solo (`--archivo` + `--secciones`). |
 | `generar_sql.py` | Etapa B: JSON → script SQL. También se puede usar solo (`--json`, `--origen`, `--salida`). |
 | `extractores.py` | Saca el texto de Word, PDF, XML, Excel y HTML. |
+| `registro.py` | Registro de informes procesados en MongoDB. |
 | `llm.py` | Llamadas a Claude (Anthropic, Bedrock o Claude Code local). |
 | `prompts/*.md` | Un prompt por sección del informe. Se editan directamente. |
 | `secciones.json` | Campos que se piden en cada sección. |

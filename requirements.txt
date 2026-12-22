@@ -9,3 +9,4 @@ xlrd
 beautifulsoup4
 markdownify
 python-dotenv
+pymongo>=4.6
