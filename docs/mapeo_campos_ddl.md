@@ -155,7 +155,8 @@ IdTipoBalance, IdTipoEstadoFinanciero) y la subtabla según tipo: 1 → DESAGREG
 Los nombres de cuentas coinciden 1:1 con las columnas.
 - Fecha: el prompt completa fechas parciales ("01/25" → 2025-01-01, "2024" → 2024-12-31) y, si el periodo no tiene fecha, usa el 31/12 del
   año anterior a la emisión del informe con `fechaEstimada: true` (queda comentado en el SQL). Sin fecha ni emisión, el periodo se salta.
-- IdTipoBalance (maestro 50): menos de 12 meses → 2 Situacional; si no, 1 Cerrado. POR CONFIRMAR.
+- **Nombres cruzados:** `IdTipoBalance` guarda el maestro 51 "ESTADO FINANCIERO" (1 Desagregado … 5 Turquía; es también el que elige la subtabla) e `IdTipoEstadoFinanciero` guarda el maestro 50 "TIPO_BALANCE" (1 Cerrado, 2 Situacional, 3 Resultados). Confirmado el lado de `IdTipoBalance`; el de `IdTipoEstadoFinanciero` se deduce del cruce.
+- IdTipoEstadoFinanciero (maestro 50): menos de 12 meses → 2 Situacional; si no, 1 Cerrado. POR CONFIRMAR.
 - Ratios (IndiceLiquidez, CapitalTrabajo, RatioEndeudamiento, RatioRentabilidad): quedan NULL hasta tener las fórmulas.
 - Informes sin estados financieros → `balances: []`; periodos sin montos o en 0 se descartan.
 
@@ -193,9 +194,9 @@ Nombre NOT NULL ← nombre · IdPais ← pais 🔁 · Telefono varchar(128) ← 
 | NombreCliente | nombre del cliente |
 | Investigado | nombreEmpresa |
 | NumeroDocumento | numeroIdentificacionFiscal |
-| IdPlantilla NOT NULL | ⚠️ ¿una por formato de cliente? |
+| IdPlantilla NOT NULL | ✅ según la carpeta (maestro 39): Safety 1, Credit Export 2, EC Mexico 3, Kreller 4, Turk 5 |
 | IdIdioma NOT NULL | ⚠️ idioma del informe |
-| IdClaseInforme NOT NULL | ⚠️ |
+| IdClaseInforme NOT NULL | ✅ siempre 1 |
 | IdEstado NOT NULL | ⚠️ estado "terminado/entregado" |
 | NumReferencia varchar(32) | ➕ la referencia del cliente suele venir en el informe; no se extrae |
 | FchDesde / FchHasta / FchCre | ⚠️ fecha del informe (mes de la carpeta o fecha del documento) |

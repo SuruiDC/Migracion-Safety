@@ -68,8 +68,10 @@ Los resultados quedan en `salidas/<carpeta del informe>/<informe con extensión>
 `AGRIPEC S.A.C..doc.json`), así dos informes con el mismo nombre y distinta extensión no se pisan. Al final se muestran el costo
 de cada informe y el total.
 
-- **Deja cada informe en su carpeta original.** El nombre de la carpeta define la plantilla: `CREDIT EXPORT`,
-  `KRELLER`, `EC MEXICO`, `TURQUIA`. Todos los informes se registran con el cliente 55, el cliente de la migración.
+- **Deja cada informe en su carpeta original.** El nombre de la carpeta define la plantilla (maestro 39):
+  `SAFETY` → Modelo Safety (1), `CREDIT EXPORT` → 2, `EC MEXICO` → 3, `KRELLER` → 4, `TURQUIA` o `TURK` → Modelo Turk (5).
+  Una carpeta con otro nombre usa Modelo Safety (1) y el script lo avisa. Todos los informes se registran con el
+  cliente 55 y con `IdClaseInforme` = 1.
 - Si el `.json` ya existe no se vuelve a pagar la extracción: solo se regenera el `.sql`. Sirve cuando se cambia
   `generar_sql.py`.
 - Se ignoran los temporales de Word (`~$...`). En Turquía, si un PDF y un XML tienen el mismo nombre, se procesa
@@ -149,6 +151,8 @@ Medición, desglose y mejoras posibles: [docs/costos.md](docs/costos.md).
 
 Estos valores están marcados `POR CONFIRMAR` en `generar_sql.py`:
 
-- `@IdClaseInforme` (hoy 1) y los `IdTipoOperacion` de exportación (1) e importación (2).
-- `IdTipoBalance`: un periodo de menos de 12 meses va como Situacional (2); el resto, Cerrado (1).
+- Los `IdTipoOperacion` de exportación (1) e importación (2).
+- `IdTipoEstadoFinanciero` (maestro 50): un periodo de menos de 12 meses va como Situacional (2); el resto, Cerrado (1).
+  Los nombres de las columnas están cruzados con los de los maestros: `IdTipoBalance` lleva el maestro 51 "ESTADO FINANCIERO"
+  (1 Desagregado, 2 Totalizado, 3 Banco, 4 Seguro, 5 Turquía).
 - Ratios de balance (liquidez, endeudamiento, etc.): quedan en NULL hasta tener las fórmulas.

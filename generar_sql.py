@@ -23,7 +23,7 @@ from pathlib import Path
 CARPETA = Path(__file__).parent
 
 # Plantilla (maestro 39) según la carpeta de origen del informe.
-PLANTILLAS = {"CREDIT EXPORT": 2, "EC MEXICO": 3, "KRELLER": 4, "TURQUIA": 5, "TURK": 5}
+PLANTILLAS = {"CREDIT EXPORT": 2, "EC MEXICO": 3, "KRELLER": 4, "TURQUIA": 5, "TURK": 5, "SAFETY": 1}
 
 # Largo de las columnas varchar que reciben texto libre: si se excede, se corta y se avisa.
 LARGOS = {
@@ -256,13 +256,16 @@ def generar_balances(sc: Script, d: dict, m: Maestros):
         if nota:
             sc.avisos.append(f"balances[{j}]: fecha {fecha}{nota}")
         duracion = b.get("duracionPeriodo")
-        # maestro 50: 1 Balance Cerrado, 2 Balance Situacional (periodo parcial). POR CONFIRMAR.
-        tipo_balance = 2 if isinstance(duracion, int) and 0 < duracion < 12 else 1
+        # Los nombres de las columnas están cruzados con los de los maestros (así está en la base):
+        #   INFORME_BALANCE.IdTipoBalance          <- maestro 51 "ESTADO FINANCIERO" (1 Desagregado ... 5 Turquía) = `tipo`
+        #   INFORME_BALANCE.IdTipoEstadoFinanciero <- maestro 50 "TIPO_BALANCE" (1 Cerrado, 2 Situacional, 3 Resultados)
+        # Maestro 50: periodo de menos de 12 meses = Situacional (2); el resto, Cerrado (1). POR CONFIRMAR.
+        estado = 2 if isinstance(duracion, int) and 0 < duracion < 12 else 1
         var = f"@IdBalance{j}"
         sc.insert("INFORME_BALANCE", {
             "IdInforme": "@IdInforme", "Fecha": fecha, "TipoCambio": b.get("tipoCambio"),
             "IdMoneda": id_valido(b.get("idMoneda"), m.ids(12), f"balances[{j}].idMoneda", sc),
-            "IdTipoBalance": tipo_balance, "IdTipoEstadoFinanciero": tipo,
+            "IdTipoBalance": tipo, "IdTipoEstadoFinanciero": estado,
             "UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0},
             comentario=f"balance {j + 1}: {fecha}{nota}")
         sc.add(f"SET {var} := LAST_INSERT_ID();")
@@ -285,7 +288,11 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
     directorio = d.get("directorioEjecutivo") or []
 
     carpeta = origen.replace("\\", "/").split("/")[0].upper()
-    plantilla = next((v for k, v in PLANTILLAS.items() if k in carpeta), 1)
+    plantilla = next((v for k, v in PLANTILLAS.items() if k in carpeta), None)
+    if plantilla is None:  # el informe no está dentro de una carpeta con nombre de modelo
+        plantilla = 1
+        sc.avisos.append(f"Carpeta {origen.replace(chr(92), '/').split('/')[0]!r} no corresponde a ningún modelo "
+                         f"({', '.join(PLANTILLAS)}): se usa Modelo Safety (1)")
     pais_informe = m.por_texto(2, ide.get("pais"))
     if ide.get("pais") and pais_informe is None:
         sc.avisos.append(f"País {ide.get('pais')!r} no está en el maestro 2")
@@ -328,7 +335,7 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
     else:
         sc.add("SET @IdIdioma         := IFNULL((SELECT IdIdioma FROM CLIENTE WHERE IdCliente = @IdCliente), 1);"
                "  -- no se detectó: el del cliente")
-    sc.add("SET @IdClaseInforme   := 1;     -- POR CONFIRMAR: no hay maestro de clase de informe")
+    sc.add("SET @IdClaseInforme   := 1;     -- siempre 1 en la migración")
     sc.add("SET @IdEstadoPedido   := 3;     -- maestro 40: 3 Aprobado")
     sc.add("SET @IdEstadoInforme  := 4;     -- maestro 53: 4 Aprobado")
     sc.add("SET @IdRol            := 4;     -- maestro 8 (ROLES)")
