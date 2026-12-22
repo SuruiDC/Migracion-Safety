@@ -85,8 +85,16 @@ Si `EXTRACCION_MONGO_URI` tiene valor, `main.py` registra cada informe en MongoD
 ```
 
 - `_id` es la carpeta + el archivo: el mismo valor que queda en `INFORME.UrlDocumento`.
-- `estado`: `procesando` al empezar, luego `procesado` o `error`. Un informe que quedó en `procesando` se cortó
-  a la mitad: vuelve a correrlo.
+- `estado`:
+
+  | Estado | Significa | Qué pasa en la siguiente corrida |
+  |---|---|---|
+  | `procesando` | Empezó y no terminó (si la corrida ya acabó, se cortó: Ctrl+C, apagón). | Se procesa de nuevo. |
+  | `procesado` | JSON y SQL generados con todas las secciones bien. **No** significa insertado en la BD. | Se salta. |
+  | `parcial` | Alguna sección falló (sale `ERROR en <sección>` en consola y queda en `_errores` del JSON). El SQL se generó sin esa sección. | Se reintentan **solo** las secciones con error y se regenera el SQL. |
+  | `error` | El informe entero falló (archivo ilegible, red, error al generar el SQL). Sale `FALLÓ: ...` en consola. | Se procesa de nuevo. |
+
+  Para ver lo que falta de tu lote: `db.informes.find({ lote: 1, estado: { $ne: "procesado" } })`.
 - `lote`: el valor de `EXTRACCION_LOTE` (1, 2 o 3) de quien lo procesó.
 - Los informes que ya figuran como `procesado` se saltan en las siguientes corridas, aunque las haga otra persona.
   Con `--rehacer` se procesan de nuevo.

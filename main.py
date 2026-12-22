@@ -18,6 +18,7 @@ Reglas:
 - Antes de empezar se comprueba el token del backend: con el token vencido el modelo inventa IDs.
 - Si EXTRACCION_MONGO_URI está en .env, cada informe queda registrado en MongoDB (registro.py) con su estado y
   el lote (EXTRACCION_LOTE). Los que ya figuran como "procesado" se saltan, salvo con --rehacer.
+  Si alguna sección falla, el informe queda "parcial" y en la siguiente corrida se reintentan solo esas secciones.
 """
 from __future__ import annotations
 
@@ -86,34 +87,59 @@ def comprobar_token() -> bool:
         return False
 
 
-def procesar_informe(archivo: Path, secciones: dict, notas: str, rehacer: bool) -> float:
-    """Devuelve el costo en US$ de la extracción (0 si se reutilizó el .json)."""
+def procesar_informe(archivo: Path, secciones: dict, notas: str, rehacer: bool) -> tuple[float, bool]:
+    """Devuelve (costo en US$ de la extracción, True si alguna sección falló).
+
+    Si el .json ya existe se reutiliza; si tiene secciones con error (_errores), solo esas se extraen de nuevo."""
     origen = f"{archivo.parent.name}/{archivo.name}"  # va a INFORME.UrlDocumento y define la plantilla
     destino = SALIDAS / archivo.parent.name
     destino.mkdir(parents=True, exist_ok=True)
     ruta_json, ruta_sql = destino / f"{archivo.stem}.json", destino / f"{archivo.stem}.sql"
 
     costo = 0.0
+    datos = None
     if ruta_json.exists() and not rehacer:
-        print("  JSON ya existe, se reutiliza (usa --rehacer para extraer de nuevo)")
         datos = json.loads(ruta_json.read_text(encoding="utf-8"))
+        pendientes = {s: secciones[s] for s in (datos.get("_errores") or {}) if s in secciones}
+        if pendientes:
+            print(f"  JSON ya existe; se reintentan las secciones con error: {', '.join(pendientes)}")
+        else:
+            print("  JSON ya existe, se reutiliza (usa --rehacer para extraer de nuevo)")
     else:
+        pendientes = secciones
+
+    if pendientes:
         peticion = extraer_campos.validar_request({"fileKey": str(archivo), "mimeType": mime_de(archivo),
-                                                   "secciones": secciones, "prompt": notas})
-        datos, uso = extraer_campos.procesar(peticion, archivo.read_bytes())
-        datos["_consumo"] = {"modelo": llm.MODELO, "proveedor": llm.PROVEEDOR, "costo_usd": round(costo_de(uso), 5), **uso}
-        ruta_json.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+                                                   "secciones": pendientes, "prompt": notas})
+        nuevos, uso = extraer_campos.procesar(peticion, archivo.read_bytes())
         costo = costo_de(uso)
+        if datos is None:  # extracción completa
+            datos = nuevos
+            datos["_consumo"] = {"modelo": llm.MODELO, "proveedor": llm.PROVEEDOR, "costo_usd": round(costo, 5), **uso}
+        else:  # reintento: reemplaza solo las secciones pedidas
+            for seccion in pendientes:
+                datos[seccion] = nuevos.get(seccion)
+            datos.pop("_errores", None)
+            if nuevos.get("_errores"):
+                datos["_errores"] = nuevos["_errores"]
+            if nuevos.get("_avisos"):
+                datos["_avisos"] = (datos.get("_avisos") or []) + nuevos["_avisos"]
+            c = datos.setdefault("_consumo", {})
+            c["costo_usd"] = round(c.get("costo_usd", 0) + costo, 5)
+            c.setdefault("reintentos", []).append({"secciones": list(pendientes), "costo_usd": round(costo, 5), **uso})
+        ruta_json.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"  extracción: {uso['llamadas']} llamadas, entrada {uso['entrada'] + uso['cache_escritura'] + uso['cache_lectura']}"
               f" tokens, salida {uso['salida']} tokens, US${costo:.4f}")
-        for seccion, error in (datos.get("_errores") or {}).items():
-            print(f"  ERROR en {seccion}: {error}")
+
+    errores = datos.get("_errores") or {}
+    for seccion, error in errores.items():
+        print(f"  ERROR en {seccion}: {error}")
 
     sc = generar_sql.guardar_sql(datos, origen, ruta_sql)
     print(f"  -> {ruta_json.relative_to(CARPETA)}\n  -> {ruta_sql.relative_to(CARPETA)}")
     for aviso in sc.avisos:
         print(f"  aviso: {aviso}")
-    return costo
+    return costo, bool(errores)
 
 
 def main():
@@ -138,7 +164,7 @@ def main():
     print(f"Registro en MongoDB: lote {reg.lote}" if reg.activo else "Registro en MongoDB: desactivado (sin EXTRACCION_MONGO_URI)")
 
     secciones = json.loads(SECCIONES.read_text(encoding="utf-8"))
-    total, fallidos, saltados = 0.0, [], 0
+    total, fallidos, parciales, saltados = 0.0, [], [], 0
     for i, archivo in enumerate(informes, 1):
         origen = f"{archivo.parent.name}/{archivo.name}"
         print(f"[{i}/{len(informes)}] {origen}")
@@ -148,8 +174,11 @@ def main():
             continue
         reg.marcar(origen, archivo.name, registro.PROCESANDO)
         try:
-            total += procesar_informe(archivo, secciones, args.notas, args.rehacer)
-            reg.marcar(origen, archivo.name, registro.PROCESADO)
+            costo, con_errores = procesar_informe(archivo, secciones, args.notas, args.rehacer)
+            total += costo
+            if con_errores:
+                parciales.append(archivo.name)
+            reg.marcar(origen, archivo.name, registro.PARCIAL if con_errores else registro.PROCESADO)
         except llm.anthropic.AuthenticationError:
             reg.marcar(origen, archivo.name, registro.ERROR)
             sys.exit("La API key de Anthropic falta o no es válida (ANTHROPIC_API_KEY en .env).")
@@ -157,12 +186,13 @@ def main():
             print(f"  FALLÓ: {type(e).__name__}: {e}")
             reg.marcar(origen, archivo.name, registro.ERROR)
             fallidos.append(archivo.name)
-    hechos = len(informes) - len(fallidos) - saltados
-    print(f"\nListo: {hechos} procesados, {saltados} saltados, {len(fallidos)} con error, de {len(informes)}."
-          f" Costo total US${total:.4f} (modelo {llm.MODELO})")
+    hechos = len(informes) - len(fallidos) - len(parciales) - saltados
+    print(f"\nListo: {hechos} procesados, {len(parciales)} parciales, {saltados} saltados, {len(fallidos)} con error,"
+          f" de {len(informes)}. Costo total US${total:.4f} (modelo {llm.MODELO})")
+    if parciales:
+        print("Parciales (alguna sección falló; vuelve a ejecutar para reintentarlas): " + ", ".join(parciales))
     if fallidos:
         print("Fallaron: " + ", ".join(fallidos))
-
 
 if __name__ == "__main__":
     main()

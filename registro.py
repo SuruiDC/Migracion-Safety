@@ -2,7 +2,7 @@
 
     { "_id": "EC MEXICO - Ago26/OPEN SOUND LATAM COLOMBIA SAS.doc",   <- mismo valor que INFORME.UrlDocumento
       "nombre": "OPEN SOUND LATAM COLOMBIA SAS.doc",
-      "estado": "procesando" | "procesado" | "error",
+      "estado": "procesando" | "procesado" | "parcial" | "error",
       "lote": 1 }
 
 Variables de entorno:
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 
-PROCESANDO, PROCESADO, ERROR = "procesando", "procesado", "error"
+PROCESANDO, PROCESADO, PARCIAL, ERROR = "procesando", "procesado", "parcial", "error"
 
 
 class ErrorRegistro(Exception):
@@ -33,8 +33,8 @@ class Registro:
             raise ErrorRegistro(f"EXTRACCION_LOTE debe ser 1, 2 o 3 (está en {lote!r})")
         self.lote = int(lote)
         from pymongo import MongoClient  # solo se importa si se usa el registro
-        cliente = MongoClient(uri, serverSelectionTimeoutMS=10000, appname="migracion-safety")
-        try:
+        try:  # con mongodb+srv:// el DNS se resuelve ya en el constructor
+            cliente = MongoClient(uri, serverSelectionTimeoutMS=10000, appname="migracion-safety")
             cliente.admin.command("ping")
         except Exception as e:
             raise ErrorRegistro(f"No se pudo conectar a MongoDB: {e}") from e
