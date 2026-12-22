@@ -69,11 +69,13 @@ Leyenda: ✅ directo · 🔁 necesita conversión · ⚠️ por confirmar · ❌
 | comprasNacionalesPorcentaje / Detalle(s) | ComprasNacionales decimal(5,2) / ComprasNacionalesText | ✅ (Detalle y Detalles duplicados) |
 | comprasExtranjeroPorcentaje / Detalle(s) | ComprasInternacionales / ComprasInternacionalesText | ✅ (ídem) |
 | numeroEmpleados / Detalle | NumeroEmpleados / NumeroEmpleadosText | ✅ |
-| tipoLocal (int, lista 49), comentario | INFORME_LOCAL.TipoLocal varchar / Comentario | ⚠️ TipoLocal es varchar: ¿guarda el Id o el texto? |
-| direccion (del local) | — | ❌ INFORME_LOCAL no tiene dirección |
+| locales[] {tipoLocal (lista 49), direccion, comentario} | INFORME_LOCAL (una fila por local): TipoLocal = Id del maestro 49, Comentario = dirección \| comentario | ✅ INFORME_LOCAL no tiene columna de dirección |
 | imagen / imagenTipo / imageUrl | INFORME_LOCAL_IMAGEN | ❌ no aplica a la migración (no se extraen imágenes) |
 | exportaciones / importaciones | INFORME_EXPORTACION_IMPORTACION | ver abajo |
-| — | Clientes, Competidores, CodigoNace, VentasNacionales(+Text), ComprasContado/Credito Nacionales/Internacionales (+Text, +Tiempo) | ➕ 14 columnas que no se extraen |
+| clientes / competidores | Clientes / Competidores | ✅ |
+| comprasContado{Nacionales,Internacionales}{Porcentaje,Detalle} | ComprasContado{Nacionales,Internacionales}(+Text) | ✅ |
+| comprasCredito{Nacionales,Internacionales}Porcentaje / Detalle {creditoDetalle, creditoTiempo} | ComprasCredito…(+Text) + IdComprasCredito…Tiempo (maestro 59) | ✅ |
+| — | CodigoNace, VentasNacionales(+Text) | ➕ el prompt los define pero secciones.json no los pide |
 
 ### informacionFinanciera
 | contenido → ContenidoInformacionFinanciera ✅ · comentariosFinancieros → ComentarioInformacionFinanciera ✅ · activosFijos → ActivosFijos ✅ · seguros → Seguros ✅ |

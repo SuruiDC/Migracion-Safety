@@ -64,7 +64,8 @@ python main.py "C:\informes\KRELLER JUN-JUL-AGO26"
 python main.py "C:\informes\EC MEXICO - Ago26" "C:\informes\Turquia - Ago26" --rehacer
 ```
 
-Los resultados quedan en `salidas/<carpeta del informe>/<informe>.json` y `.sql`. Al final se muestran el costo
+Los resultados quedan en `salidas/<carpeta del informe>/<informe con extensión>.json` y `.sql` (ej.
+`AGRIPEC S.A.C..doc.json`), así dos informes con el mismo nombre y distinta extensión no se pisan. Al final se muestran el costo
 de cada informe y el total.
 
 - **Deja cada informe en su carpeta original.** El nombre de la carpeta define la plantilla: `CREDIT EXPORT`,
@@ -81,10 +82,17 @@ Si `EXTRACCION_MONGO_URI` tiene valor, `main.py` registra cada informe en MongoD
 `informes`, configurables) con este formato:
 
 ```json
-{ "_id": "EC MEXICO - Ago26/OPEN SOUND LATAM COLOMBIA SAS.doc", "nombre": "OPEN SOUND LATAM COLOMBIA SAS.doc", "estado": "procesado", "lote": 1 }
+{ "_id": "3f9c2a6e-5b1d-4c47-9e0a-2d8f7c1b4a90",
+  "nombre": "OPEN SOUND LATAM COLOMBIA SAS.doc",
+  "ruta": "EC MEXICO - Ago26/OPEN SOUND LATAM COLOMBIA SAS.doc",
+  "hash": "9b1e…",
+  "estado": "procesado", "lote": 1 }
 ```
 
-- `_id` es la carpeta + el archivo: el mismo valor que queda en `INFORME.UrlDocumento`.
+- `_id`: UUID generado la primera vez que se registra el informe.
+- `hash`: SHA-256 del contenido del archivo. Es lo que identifica al informe: dos archivos con el mismo nombre y
+  distinto contenido son dos registros, y el mismo archivo movido o renombrado sigue siendo el mismo registro.
+- `ruta`: carpeta + archivo, el mismo valor que queda en `INFORME.UrlDocumento`.
 - `estado`:
 
   | Estado | Significa | Qué pasa en la siguiente corrida |

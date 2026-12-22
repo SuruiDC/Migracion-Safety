@@ -296,12 +296,18 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
     cat, aviso_cat = m.ciiu(48, ramo.get("categoriaCiiu"))
     clase, aviso_clase = m.ciiu(57, ramo.get("claseCiiu"))
     sc.avisos += [a for a in (aviso_cat, aviso_clase) if a]
-    vc = ramo.get("ventasCreditoDetalle") if isinstance(ramo.get("ventasCreditoDetalle"), dict) else {}
-    # "30 y 60 días" / "30 a 60 días" se escriben "30,60 días" en el maestro 59
-    tiempo_venta = m.por_texto(59, vc.get("creditoTiempo")) or m.por_texto(59, re.sub(r"\s+(y|e|and)\s+", ",", str(vc.get("creditoTiempo") or "")))
-    if vc.get("creditoTiempo") and tiempo_venta is None:
-        sc.avisos.append(f"Tiempo de crédito {vc.get('creditoTiempo')!r} no está en el maestro 59")
-    texto_credito = " ".join(str(x) for x in (vc.get("creditoDetalle"), vc.get("creditoTiempo")) if x) or None
+    def credito(clave):
+        """{creditoDetalle, creditoTiempo} -> (texto "a términos de 30 días", Id del maestro 59 o None)."""
+        vc = ramo.get(clave) if isinstance(ramo.get(clave), dict) else {}
+        # "30 y 60 días" / "30 a 60 días" se escriben "30,60 días" en el maestro 59
+        tiempo = m.por_texto(59, vc.get("creditoTiempo")) or m.por_texto(59, re.sub(r"\s+(y|e|a|and)\s+", ",", str(vc.get("creditoTiempo") or "")))
+        if vc.get("creditoTiempo") and tiempo is None:
+            sc.avisos.append(f"{clave}: tiempo de crédito {vc.get('creditoTiempo')!r} no está en el maestro 59")
+        return " ".join(str(x) for x in (vc.get("creditoDetalle"), vc.get("creditoTiempo")) if x) or None, tiempo
+
+    texto_credito, tiempo_venta = credito("ventasCreditoDetalle")
+    texto_cc_nac, tiempo_cc_nac = credito("comprasCreditoNacionalesDetalle")
+    texto_cc_int, tiempo_cc_int = credito("comprasCreditoInternacionalesDetalle")
 
     codigo = "MIG-" + hashlib.sha1(origen.encode("utf-8")).hexdigest()[:12].upper()
 
@@ -402,6 +408,15 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         "ComprasNacionalesText": ramo.get("comprasNacionalesDetalles") or ramo.get("comprasNacionalesDetalle"),
         "ComprasInternacionales": ramo.get("comprasExtranjeroPorcentaje"),
         "ComprasInternacionalesText": ramo.get("comprasExtranjeroDetalles") or ramo.get("comprasExtranjeroDetalle"),
+        "ComprasContadoNacionales": ramo.get("comprasContadoNacionalesPorcentaje"),
+        "ComprasContadoNacionalesText": ramo.get("comprasContadoNacionalesDetalle"),
+        "ComprasCreditoNacionales": ramo.get("comprasCreditoNacionalesPorcentaje"),
+        "ComprasCreditoNacionalesText": texto_cc_nac, "IdComprasCreditoNacionalesTiempo": tiempo_cc_nac,
+        "ComprasContadoInternacionales": ramo.get("comprasContadoInternacionalesPorcentaje"),
+        "ComprasContadoInternacionalesText": ramo.get("comprasContadoInternacionalesDetalle"),
+        "ComprasCreditoInternacionales": ramo.get("comprasCreditoInternacionalesPorcentaje"),
+        "ComprasCreditoInternacionalesText": texto_cc_int, "IdComprasCreditoInternacionalesTiempo": tiempo_cc_int,
+        "Clientes": ramo.get("clientes"), "Competidores": ramo.get("competidores"),
         "ContenidoInformacionFinanciera": fin.get("contenido"),
         "ComentarioInformacionFinanciera": fin.get("comentariosFinancieros"),
         "ActivosFijos": fin.get("activosFijos"), "Seguros": fin.get("seguros"),
@@ -419,13 +434,19 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
                                  "FchCre": "@ahora", "SoftDelete": 0})
     sc.add()
 
-    # ---- local
-    if ramo.get("tipoLocal") is not None or ramo.get("comentario") or ramo.get("direccion"):
-        comentario = " | ".join(str(x) for x in (ramo.get("direccion"), ramo.get("comentario")) if x) or None
+    # ---- locales: uno por cada local del informe (los JSON anteriores traían un solo local suelto)
+    locales = [x for x in (ramo.get("locales") or []) if isinstance(x, dict)]
+    if not locales and (ramo.get("tipoLocal") is not None or ramo.get("comentario") or ramo.get("direccion")):
+        locales = [{"tipoLocal": ramo.get("tipoLocal"), "direccion": ramo.get("direccion"), "comentario": ramo.get("comentario")}]
+    for j, loc in enumerate(locales):
+        if loc.get("tipoLocal") is None and not loc.get("direccion") and not loc.get("comentario"):
+            continue
+        comentario = " | ".join(str(x) for x in (loc.get("direccion"), loc.get("comentario")) if x) or None
         sc.insert("INFORME_LOCAL", {"IdInforme": "@IdInforme",
-                                    "TipoLocal": id_valido(ramo.get("tipoLocal"), m.ids(49), "tipoLocal", sc),
+                                    "TipoLocal": id_valido(loc.get("tipoLocal"), m.ids(49), f"locales[{j}].tipoLocal", sc),
                                     "Comentario": comentario, "UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0},
-                  "Local (TipoLocal guarda el Id del maestro 49; la dirección va al comentario porque no hay columna)")
+                  f"Local {j + 1} (TipoLocal guarda el Id del maestro 49; la dirección va al comentario porque no hay columna)")
+    if locales:
         sc.add()
 
     # ---- exportaciones / importaciones

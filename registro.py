@@ -1,9 +1,14 @@
 """Registro de informes procesados en MongoDB: un documento por informe.
 
-    { "_id": "EC MEXICO - Ago26/OPEN SOUND LATAM COLOMBIA SAS.doc",   <- mismo valor que INFORME.UrlDocumento
+    { "_id": "3f9c2a6e-5b1d-4c47-9e0a-2d8f7c1b4a90",                      <- UUID generado al registrarlo
       "nombre": "OPEN SOUND LATAM COLOMBIA SAS.doc",
+      "ruta": "EC MEXICO - Ago26/OPEN SOUND LATAM COLOMBIA SAS.doc",       <- mismo valor que INFORME.UrlDocumento
+      "hash": "9b1e…",                                                     <- SHA-256 del contenido del archivo
       "estado": "procesando" | "procesado" | "parcial" | "error",
       "lote": 1 }
+
+El informe se reconoce por el hash de su contenido, no por el nombre: dos archivos con el mismo nombre y
+distinto contenido son dos registros; el mismo archivo movido o renombrado sigue siendo el mismo registro.
 
 Variables de entorno:
     EXTRACCION_MONGO_URI         cadena de conexión del cluster. Vacía = no se registra nada.
@@ -13,13 +18,19 @@ Variables de entorno:
 """
 from __future__ import annotations
 
+import hashlib
 import os
+import uuid
 
 PROCESANDO, PROCESADO, PARCIAL, ERROR = "procesando", "procesado", "parcial", "error"
 
 
 class ErrorRegistro(Exception):
     pass
+
+
+def huella(datos: bytes) -> str:
+    return hashlib.sha256(datos).hexdigest()
 
 
 class Registro:
@@ -40,18 +51,34 @@ class Registro:
             raise ErrorRegistro(f"No se pudo conectar a MongoDB: {e}") from e
         db = cliente[os.getenv("EXTRACCION_MONGO_DB", "").strip() or "migracion_safety"]
         self.coleccion = db[os.getenv("EXTRACCION_MONGO_COLECCION", "").strip() or "informes"]
+        # sparse: los registros del formato anterior (sin hash) no estorban al índice
+        self.coleccion.create_index("hash", unique=True, sparse=True)
 
     @property
     def activo(self) -> bool:
         return self.coleccion is not None
 
-    def estado(self, origen: str) -> str | None:
+    def buscar(self, hash_: str, ruta: str) -> dict | None:
+        """Registro del archivo, o None si nunca se registró. Convierte al vuelo los del formato anterior
+        (_id = ruta, sin hash) a UUID + hash, conservando su estado."""
         if not self.activo:
             return None
-        doc = self.coleccion.find_one({"_id": origen}, {"estado": 1})
-        return doc["estado"] if doc else None
+        doc = self.coleccion.find_one({"hash": hash_})
+        if doc:
+            return doc
+        viejo = self.coleccion.find_one({"_id": ruta, "hash": {"$exists": False}})
+        if not viejo:
+            return None
+        nuevo = {**viejo, "_id": str(uuid.uuid4()), "ruta": ruta, "hash": hash_}
+        self.coleccion.insert_one(nuevo)
+        self.coleccion.delete_one({"_id": ruta})
+        return nuevo
 
-    def marcar(self, origen: str, nombre: str, estado: str) -> None:
-        if self.activo:
-            self.coleccion.update_one({"_id": origen},
-                                      {"$set": {"nombre": nombre, "estado": estado, "lote": self.lote}}, upsert=True)
+    def marcar(self, doc: dict | None, nombre: str, ruta: str, hash_: str, estado: str) -> dict | None:
+        """Crea el registro (con UUID) si no existe y actualiza su estado. Devuelve el registro."""
+        if not self.activo:
+            return None
+        id_ = doc["_id"] if doc else str(uuid.uuid4())
+        campos = {"nombre": nombre, "ruta": ruta, "hash": hash_, "estado": estado, "lote": self.lote}
+        self.coleccion.update_one({"_id": id_}, {"$set": campos}, upsert=True)
+        return {"_id": id_, **campos}

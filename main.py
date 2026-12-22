@@ -1,5 +1,6 @@
 """Punto de entrada: por cada informe extrae los campos con IA (extraer_campos.py) y genera su script SQL
-(generar_sql.py). Deja ambos archivos en salidas/<carpeta del informe>/.
+(generar_sql.py). Deja ambos archivos en salidas/<carpeta del informe>/<archivo>.json|.sql (con la extensión
+del original, para que "X.doc" y "X.docx" no se pisen).
 
 Uso:
     python main.py "<informe o carpeta>" [más rutas ...] [--rehacer] [--notas "..."]
@@ -17,7 +18,8 @@ Reglas:
   se procesa solo el PDF.
 - Antes de empezar se comprueba el token del backend: con el token vencido el modelo inventa IDs.
 - Si EXTRACCION_MONGO_URI está en .env, cada informe queda registrado en MongoDB (registro.py) con su estado y
-  el lote (EXTRACCION_LOTE). Los que ya figuran como "procesado" se saltan, salvo con --rehacer.
+  el lote (EXTRACCION_LOTE), identificado por un UUID y por el hash de su contenido (no por el nombre).
+  Los que ya figuran como "procesado" se saltan, salvo con --rehacer.
   Si alguna sección falla, el informe queda "parcial" y en la siguiente corrida se reintentan solo esas secciones.
 """
 from __future__ import annotations
@@ -87,6 +89,26 @@ def comprobar_token() -> bool:
         return False
 
 
+def rutas_salida(archivo: Path, destino: Path) -> tuple[Path, Path]:
+    """salidas/<carpeta>/<archivo con extensión>.json|.sql: "X.doc" y "X.docx" no comparten salida.
+
+    Las salidas del formato anterior (sin la extensión) se renombran si no hay ambigüedad, para no pagar
+    de nuevo la extracción; si en la carpeta hay otro informe con el mismo nombre se descartan."""
+    ruta_json, ruta_sql = destino / f"{archivo.name}.json", destino / f"{archivo.name}.sql"
+    viejo_json, viejo_sql = destino / f"{archivo.stem}.json", destino / f"{archivo.stem}.sql"
+    if not ruta_json.exists() and viejo_json.exists():
+        mismo_nombre = [a for a in archivo.parent.iterdir()
+                        if a.stem == archivo.stem and not a.name.startswith("~$") and mime_de(a)
+                        and not (a.suffix.lower() == ".xml" and a.with_suffix(".pdf").exists())]  # Turquía: solo el PDF
+        if len(mismo_nombre) == 1:
+            viejo_json.rename(ruta_json)
+            if viejo_sql.exists():
+                viejo_sql.rename(ruta_sql)
+        else:
+            print(f"  hay {len(mismo_nombre)} informes llamados \"{archivo.stem}\": la salida anterior no se reutiliza")
+    return ruta_json, ruta_sql
+
+
 def procesar_informe(archivo: Path, secciones: dict, notas: str, rehacer: bool) -> tuple[float, bool]:
     """Devuelve (costo en US$ de la extracción, True si alguna sección falló).
 
@@ -94,7 +116,7 @@ def procesar_informe(archivo: Path, secciones: dict, notas: str, rehacer: bool) 
     origen = f"{archivo.parent.name}/{archivo.name}"  # va a INFORME.UrlDocumento y define la plantilla
     destino = SALIDAS / archivo.parent.name
     destino.mkdir(parents=True, exist_ok=True)
-    ruta_json, ruta_sql = destino / f"{archivo.stem}.json", destino / f"{archivo.stem}.sql"
+    ruta_json, ruta_sql = rutas_salida(archivo, destino)
 
     costo = 0.0
     datos = None
@@ -168,23 +190,27 @@ def main():
     for i, archivo in enumerate(informes, 1):
         origen = f"{archivo.parent.name}/{archivo.name}"
         print(f"[{i}/{len(informes)}] {origen}")
-        if not args.rehacer and reg.estado(origen) == registro.PROCESADO:
+        hash_ = registro.huella(archivo.read_bytes())
+        doc = reg.buscar(hash_, origen)
+        if doc and doc.get("ruta") not in (None, origen):
+            print(f"  mismo contenido que {doc['ruta']} (registro {doc['_id']})")
+        if not args.rehacer and doc and doc.get("estado") == registro.PROCESADO:
             print("  ya figura como procesado en MongoDB, se salta (usa --rehacer para repetirlo)")
             saltados += 1
             continue
-        reg.marcar(origen, archivo.name, registro.PROCESANDO)
+        doc = reg.marcar(doc, archivo.name, origen, hash_, registro.PROCESANDO)
         try:
             costo, con_errores = procesar_informe(archivo, secciones, args.notas, args.rehacer)
             total += costo
             if con_errores:
                 parciales.append(archivo.name)
-            reg.marcar(origen, archivo.name, registro.PARCIAL if con_errores else registro.PROCESADO)
+            reg.marcar(doc, archivo.name, origen, hash_, registro.PARCIAL if con_errores else registro.PROCESADO)
         except llm.anthropic.AuthenticationError:
-            reg.marcar(origen, archivo.name, registro.ERROR)
+            reg.marcar(doc, archivo.name, origen, hash_, registro.ERROR)
             sys.exit("La API key de Anthropic falta o no es válida (ANTHROPIC_API_KEY en .env).")
         except Exception as e:  # un informe con problemas no detiene el resto
             print(f"  FALLÓ: {type(e).__name__}: {e}")
-            reg.marcar(origen, archivo.name, registro.ERROR)
+            reg.marcar(doc, archivo.name, origen, hash_, registro.ERROR)
             fallidos.append(archivo.name)
     hechos = len(informes) - len(fallidos) - len(parciales) - saltados
     print(f"\nListo: {hechos} procesados, {len(parciales)} parciales, {saltados} saltados, {len(fallidos)} con error,"
