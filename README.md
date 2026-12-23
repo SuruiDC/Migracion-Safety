@@ -46,6 +46,7 @@ claude --version
 | `ANTHROPIC_API_KEY` | Clave de la API de Anthropic (solo con `anthropic`). |
 | `EXTRACCION_API_URL` | URL base del backend de SafetyReport (pídela al equipo). |
 | `EXTRACCION_API_TOKEN` | Token Bearer de Cognito del backend. **Vence cada ~1 hora.** Para las pruebas, genéralo iniciando sesión con un usuario de rol **Analista**. |
+| `EXTRACCION_COGNITO_REFRESH_TOKEN` | Renovación automática: refresh token de la sesión del mismo usuario en el front de Safety (dura días). El script pide a Cognito un token nuevo cuando vence o si el backend responde 401; no pasa por el backend. Región y client id se leen del `EXTRACCION_API_TOKEN` (aunque esté vencido) o de `EXTRACCION_COGNITO_REGION` / `EXTRACCION_COGNITO_CLIENT_ID`. Para obtenerlo: inicia sesión en el front → F12 → Application → Local Storage → busca la clave que termina en `refreshToken`. |
 | `EXTRACCION_API_ID_USUARIO`, `EXTRACCION_API_ID_ROL` | Usuario y rol con que se consulta el backend. Deben coincidir con el usuario del token: para el rol Analista, `EXTRACCION_API_ID_ROL=3`. |
 
 El backend se usa para leer las listas maestras y buscar compañías o bancos que ya existen. Con el token vencido,

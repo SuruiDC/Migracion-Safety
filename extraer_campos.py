@@ -92,15 +92,68 @@ _token_oauth = {"valor": None, "vence": 0.0}
 _lock_token = threading.Lock()
 
 
-def _token_backend() -> str | None:
-    """Token fijo (EXTRACCION_API_TOKEN, para pruebas) o, si hay credenciales OAuth2, uno de client
-    credentials que se renueva solo. Es lo que hace la credencial OAuth2 del nodo HTTP en n8n."""
+def _claims(token: str) -> dict:
+    """Payload de un JWT sin verificar la firma (solo para leer región, client_id y vencimiento)."""
+    import base64
+
+    try:
+        p = token.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
+    except Exception:
+        return {}
+
+
+def _token_refresh(refresh: str) -> str:
+    """Renueva el access token del usuario con su refresh token (lo mismo que hace el front de Safety).
+    Llama directo a Cognito; no necesita credenciales de AWS ni pasa por el backend."""
+    viejo = _claims(os.getenv("EXTRACCION_API_TOKEN") or "")
+    iss = str(viejo.get("iss") or "")
+    region = os.getenv("EXTRACCION_COGNITO_REGION") or (iss.split(".")[1] if "cognito-idp." in iss else "")
+    client_id = os.getenv("EXTRACCION_COGNITO_CLIENT_ID") or viejo.get("client_id")
+    if not region or not client_id:
+        raise RuntimeError("Para renovar el token falta EXTRACCION_COGNITO_REGION / EXTRACCION_COGNITO_CLIENT_ID "
+                           "(o un EXTRACCION_API_TOKEN, aunque esté vencido, de donde sacarlos)")
+    r = requests.post(
+        f"https://cognito-idp.{region}.amazonaws.com/",
+        headers={"Content-Type": "application/x-amz-json-1.1",
+                 "X-Amz-Target": "AWSCognitoIdentityProviderService.InitiateAuth"},
+        json={"AuthFlow": "REFRESH_TOKEN_AUTH", "ClientId": client_id, "AuthParameters": {"REFRESH_TOKEN": refresh}},
+        timeout=30,
+    )
+    if r.status_code != 200:
+        tipo = (r.json() if r.headers.get("content-type", "").startswith("application/") else {}).get("__type", r.status_code)
+        raise RuntimeError(f"Cognito no renovó el token ({tipo}). Si el refresh token venció, copia uno nuevo a "
+                           "EXTRACCION_COGNITO_REFRESH_TOKEN")
+    res = r.json()["AuthenticationResult"]
+    if res.get("RefreshToken"):  # rotación de refresh tokens activada: el anterior deja de servir
+        from dotenv import set_key
+
+        os.environ["EXTRACCION_COGNITO_REFRESH_TOKEN"] = res["RefreshToken"]
+        set_key(str(Path(__file__).parent / ".env"), "EXTRACCION_COGNITO_REFRESH_TOKEN", res["RefreshToken"])
+    return res["AccessToken"]
+
+
+def _token_backend(forzar: bool = False) -> str | None:
+    """Token para el backend, en este orden:
+    - OAuth2 client credentials (EXTRACCION_OAUTH_TOKEN_URL), como la credencial del nodo HTTP en n8n;
+    - token de usuario renovado con EXTRACCION_COGNITO_REFRESH_TOKEN;
+    - token fijo EXTRACCION_API_TOKEN (vence en ~1 hora).
+    Los dos primeros se guardan en memoria y se renuevan solos un minuto antes de vencer."""
     url_token = os.getenv("EXTRACCION_OAUTH_TOKEN_URL")
-    if not url_token:
+    refresh = os.getenv("EXTRACCION_COGNITO_REFRESH_TOKEN")
+    if not url_token and not refresh:
         return os.getenv("EXTRACCION_API_TOKEN") or None
     with _lock_token:
-        if _token_oauth["valor"] and time.time() < _token_oauth["vence"] - 60:
+        if not forzar and _token_oauth["valor"] and time.time() < _token_oauth["vence"] - 60:
             return _token_oauth["valor"]
+        if not url_token:
+            fijo = os.getenv("EXTRACCION_API_TOKEN") or ""
+            if not forzar and fijo and time.time() < _claims(fijo).get("exp", 0) - 60:
+                token = fijo  # el token fijo aún sirve: no se gasta una renovación
+            else:
+                token = _token_refresh(refresh)
+            _token_oauth.update(valor=token, vence=float(_claims(token).get("exp") or time.time() + 3000))
+            return token
         datos = {"grant_type": "client_credentials"}
         if os.getenv("EXTRACCION_OAUTH_SCOPE"):
             datos["scope"] = os.environ["EXTRACCION_OAUTH_SCOPE"]
@@ -124,9 +177,15 @@ def backend(verbo: str, endpoint: str, query: dict | None = None, body=None):
     token = _token_backend()
     if token:
         cabeceras["Authorization"] = f"Bearer {token}"
+    renovado = False
     for intento in range(3):  # reintenta caídas de red, timeouts y errores 5xx del backend
         try:
             r = requests.request(verbo, url, params=query, json=body, headers=cabeceras, timeout=30)
+            if r.status_code == 401 and not renovado and (os.getenv("EXTRACCION_COGNITO_REFRESH_TOKEN")
+                                                          or os.getenv("EXTRACCION_OAUTH_TOKEN_URL")):
+                renovado = True  # token rechazado antes de tiempo: se pide uno nuevo y se repite una vez
+                cabeceras["Authorization"] = f"Bearer {_token_backend(forzar=True)}"
+                r = requests.request(verbo, url, params=query, json=body, headers=cabeceras, timeout=30)
             if r.status_code < 500 or intento == 2:
                 break
         except (requests.ConnectionError, requests.Timeout):

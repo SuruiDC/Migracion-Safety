@@ -84,7 +84,8 @@ def comprobar_token() -> bool:
         extraer_campos.backend("GET", "api/TablaMaestra/listar", query={"idsMaestro": "26"})
         return True
     except Exception as e:
-        print(f"El backend no responde bien ({e}).\nActualiza EXTRACCION_API_TOKEN en .env y vuelve a ejecutar.",
+        print(f"El backend no responde bien ({e}).\nRevisa EXTRACCION_COGNITO_REFRESH_TOKEN "
+              "(o EXTRACCION_API_TOKEN) en .env y vuelve a ejecutar.",
               file=sys.stderr)
         return False
 
