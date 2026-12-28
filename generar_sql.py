@@ -143,6 +143,23 @@ def _fecha_iso(v):
     return f"{mm.group(3)}-{int(mm.group(2)):02d}-{int(mm.group(1)):02d}" if mm else None
 
 
+def bloquear(sc: Script, *claves) -> None:
+    """Candado con nombre (GET_LOCK) para que dos personas que ejecutan scripts a la vez no creen la misma
+    compañía, directivo o banco: el segundo espera a que el primero confirme y luego lo encuentra. Se liberan al
+    cerrar la conexión o con RELEASE_ALL_LOCKS() después del COMMIT. Si pasan 120 s sin obtenerlo, sigue igual."""
+    for clave in sorted({normalizar(str(c)).upper() for c in claves if c}):
+        sc.add(f"DO GET_LOCK('mig:{hashlib.md5(clave.encode()).hexdigest()}', 120);  -- {clave[:60]}")
+
+
+def resolver(sc: Script, var: str, **datos) -> None:
+    """`SET @var := NULL` con una marca que ejecutar_sql.py reemplaza por el Id ya encontrado en memoria (lee una vez
+    las compañías y los directivos al arrancar). Las búsquedas SQL que siguen solo miran filas creadas después de
+    esa lectura (Id > @MaxId...): usan la clave primaria y no recorren la tabla. Sin ejecutar_sql.py (DBeaver),
+    @MaxId... es NULL y las búsquedas recorren todo, como antes: más lento pero igual de correcto."""
+    marca = json.dumps(datos, ensure_ascii=True).replace("'", "\\u0027")
+    sc.add(f"SET {var} := NULL;  -- RESOLVER {marca}")
+
+
 def buscar_o_crear_directivo(sc: Script, var: str, e: dict, j: int, m: Maestros):
     """Deja en @var el IdDirectorioEjecutivo: por documento o ID fiscal (sin puntuación), luego por nombre y
     país; si no existe, crea la persona/empresa con sus datos."""
@@ -160,15 +177,18 @@ def buscar_o_crear_directivo(sc: Script, var: str, e: dict, j: int, m: Maestros)
         sc.avisos.append(f"directorio[{j}] fechaNacimiento {persona.get('fechaNacimiento')!r} no es DD/MM/AAAA, queda NULL")
 
     sc.add(f"-- Directorio: {str(nombre)[:80]}")
-    sc.add(f"SET {var} := NULL;")
+    bloquear(sc, *(f"dir:doc:{d}" for d in docs), f"dir:nom:{nombre}|{id_pais or ''}")
+    resolver(sc, var, t="dir", docs=docs, nom=nombre, pais=id_pais)
     for doc in docs:
-        sc.add(f"SET {var} := IFNULL({var}, (SELECT IdDirectorioEjecutivo FROM DIRECTORIO_EJECUTIVO WHERE IFNULL(SoftDelete,0) = 0"
+        sc.add(f"SELECT IdDirectorioEjecutivo INTO {var} FROM DIRECTORIO_EJECUTIVO WHERE {var} IS NULL"
+               f" AND IdDirectorioEjecutivo > IFNULL(@MaxIdDirectorio, 0) AND IFNULL(SoftDelete,0) = 0"
                f" AND (REGEXP_REPLACE(NumeroDocumento, '[^0-9A-Za-z]', '') = {sc.lit(doc)}"
-               f" OR REGEXP_REPLACE(TaxNum, '[^0-9A-Za-z]', '') = {sc.lit(doc)}) ORDER BY IdDirectorioEjecutivo LIMIT 1));")
+               f" OR REGEXP_REPLACE(TaxNum, '[^0-9A-Za-z]', '') = {sc.lit(doc)}) ORDER BY IdDirectorioEjecutivo LIMIT 1;")
     filtro_pais = f" AND IdPais = {id_pais}" if id_pais else ""
-    sc.add(f"SET {var} := IFNULL({var}, (SELECT IdDirectorioEjecutivo FROM DIRECTORIO_EJECUTIVO WHERE IFNULL(SoftDelete,0) = 0"
+    sc.add(f"SELECT IdDirectorioEjecutivo INTO {var} FROM DIRECTORIO_EJECUTIVO WHERE {var} IS NULL"
+           f" AND IdDirectorioEjecutivo > IFNULL(@MaxIdDirectorio, 0) AND IFNULL(SoftDelete,0) = 0"
            f" AND NombreCompleto = {sc.lit(nombre, 'DIRECTORIO_EJECUTIVO.NombreCompleto')}{filtro_pais}"
-           f" ORDER BY IdDirectorioEjecutivo LIMIT 1));")
+           f" ORDER BY IdDirectorioEjecutivo LIMIT 1;")
     columnas = {
         "IdTipoPersona": id_valido(e.get("tipoPersona"), m.ids(1), f"directorio[{j}].tipoPersona", sc),
         "NombreCompleto": nombre, "IdPais": id_pais,
@@ -186,7 +206,7 @@ def buscar_o_crear_directivo(sc: Script, var: str, e: dict, j: int, m: Maestros)
     columnas = {k: v for k, v in columnas.items() if v is not None}
     sc.add(f"INSERT INTO DIRECTORIO_EJECUTIVO ({', '.join(columnas)}) SELECT "
            f"{', '.join(sc.lit(v, f'DIRECTORIO_EJECUTIVO.{k}') for k, v in columnas.items())} FROM DUAL WHERE {var} IS NULL;")
-    sc.add(f"SET {var} := IFNULL({var}, LAST_INSERT_ID());")
+    sc.add(f"SET {var} := CAST(IFNULL({var}, LAST_INSERT_ID()) AS UNSIGNED);  -- entero: si queda como texto, los WHERE no usan la clave primaria")
 
 
 def buscar_o_crear_compania(sc: Script, var: str, datos: dict, m: Maestros, marcar_informacion=False):
@@ -195,14 +215,17 @@ def buscar_o_crear_compania(sc: Script, var: str, datos: dict, m: Maestros, marc
     doc = datos.get("numeroDocumento")
     id_pais = datos.get("idPais")
     sc.add(f"-- Compañía: {str(nombre)[:80]}")
-    sc.add(f"SET {var} := NULL;")
-    if doc:
-        limpio = re.sub(r"[^0-9A-Za-z]", "", str(doc))
+    bloquear(sc, doc and f"cia:doc:{re.sub(r'[^0-9A-Za-z]', '', str(doc))}", f"cia:nom:{nombre}")
+    limpio = re.sub(r"[^0-9A-Za-z]", "", str(doc)) if doc else ""
+    resolver(sc, var, t="cia", doc=limpio or None, nom=nombre, pais=id_pais)
+    if limpio:
         filtro_pais = f" AND IdPais = {id_pais}" if id_pais else ""
-        sc.add(f"SET {var} := (SELECT IdCompania FROM COMPANIA WHERE IFNULL(SoftDelete,0) = 0{filtro_pais}"
-               f" AND REGEXP_REPLACE(NumeroDocumento, '[^0-9A-Za-z]', '') = {sc.lit(limpio)} ORDER BY IdCompania LIMIT 1);")
-    sc.add(f"SET {var} := IFNULL({var}, (SELECT IdCompania FROM COMPANIA WHERE IFNULL(SoftDelete,0) = 0"
-           f" AND NombreCompleto = {sc.lit(nombre, 'COMPANIA.NombreCompleto')} ORDER BY IdCompania LIMIT 1));")
+        sc.add(f"SELECT IdCompania INTO {var} FROM COMPANIA WHERE {var} IS NULL"
+               f" AND IdCompania > IFNULL(@MaxIdCompania, 0) AND IFNULL(SoftDelete,0) = 0{filtro_pais}"
+               f" AND REGEXP_REPLACE(NumeroDocumento, '[^0-9A-Za-z]', '') = {sc.lit(limpio)} ORDER BY IdCompania LIMIT 1;")
+    sc.add(f"SELECT IdCompania INTO {var} FROM COMPANIA WHERE {var} IS NULL"
+           f" AND IdCompania > IFNULL(@MaxIdCompania, 0) AND IFNULL(SoftDelete,0) = 0"
+           f" AND NombreCompleto = {sc.lit(nombre, 'COMPANIA.NombreCompleto')} ORDER BY IdCompania LIMIT 1;")
     columnas = {
         "IdTipoPersona": datos.get("idTipoPersona"), "IdTipoDocumento": datos.get("idTipoDocumento"),
         "NumeroDocumento": doc, "NombreCompleto": nombre, "IdPais": id_pais, "Telefono": datos.get("telefono"),
@@ -215,7 +238,7 @@ def buscar_o_crear_compania(sc: Script, var: str, datos: dict, m: Maestros, marc
     cols = ", ".join(columnas)
     vals = ", ".join(sc.lit(v, f"COMPANIA.{k}") for k, v in columnas.items())
     sc.add(f"INSERT INTO COMPANIA ({cols}) SELECT {vals} FROM DUAL WHERE {var} IS NULL;")
-    sc.add(f"SET {var} := IFNULL({var}, LAST_INSERT_ID());")
+    sc.add(f"SET {var} := CAST(IFNULL({var}, LAST_INSERT_ID()) AS UNSIGNED);  -- entero: si queda como texto, los WHERE no usan la clave primaria")
     if marcar_informacion:
         sc.add(f"UPDATE COMPANIA SET ExisteInformacion = 1, UsuMod = @usuario, FchMod = @ahora"
                f" WHERE IdCompania = {var} AND IFNULL(ExisteInformacion,0) = 0;")
@@ -256,16 +279,16 @@ def generar_balances(sc: Script, d: dict, m: Maestros):
         if nota:
             sc.avisos.append(f"balances[{j}]: fecha {fecha}{nota}")
         duracion = b.get("duracionPeriodo")
-        # Los nombres de las columnas están cruzados con los de los maestros (así está en la base):
-        #   INFORME_BALANCE.IdTipoBalance          <- maestro 51 "ESTADO FINANCIERO" (1 Desagregado ... 5 Turquía) = `tipo`
-        #   INFORME_BALANCE.IdTipoEstadoFinanciero <- maestro 50 "TIPO_BALANCE" (1 Cerrado, 2 Situacional, 3 Resultados)
+        # Igual que SP_Informe_Balance_Insertar (elige la subtabla según IdTipoEstadoFinanciero):
+        #   INFORME_BALANCE.IdTipoEstadoFinanciero <- maestro 51 "ESTADO FINANCIERO" (1 Desagregado ... 5 Turquía) = `tipo`
+        #   INFORME_BALANCE.IdTipoBalance          <- maestro 50 "TIPO_BALANCE" (1 Cerrado, 2 Situacional, 3 Resultados)
         # Maestro 50: periodo de menos de 12 meses = Situacional (2); el resto, Cerrado (1). POR CONFIRMAR.
         estado = 2 if isinstance(duracion, int) and 0 < duracion < 12 else 1
         var = f"@IdBalance{j}"
         sc.insert("INFORME_BALANCE", {
             "IdInforme": "@IdInforme", "Fecha": fecha, "TipoCambio": b.get("tipoCambio"),
             "IdMoneda": id_valido(b.get("idMoneda"), m.ids(12), f"balances[{j}].idMoneda", sc),
-            "IdTipoBalance": tipo, "IdTipoEstadoFinanciero": estado,
+            "IdTipoBalance": estado, "IdTipoEstadoFinanciero": tipo,
             "UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0},
             comentario=f"balance {j + 1}: {fecha}{nota}")
         sc.add(f"SET {var} := LAST_INSERT_ID();")
@@ -326,15 +349,17 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
     sc.add("SET @usuario          := 'migracion';")
     sc.add("SET @ahora            := NOW();")
     sc.add(f"SET @IdCliente        := {ID_CLIENTE_MIGRACION};    -- cliente exclusivo de la migración")
-    sc.add("SET @NombreCliente    := (SELECT Nombre FROM CLIENTE WHERE IdCliente = @IdCliente);")
+    sc.add("SET @NombreCliente    := NULL;")
+    sc.add("SELECT Nombre INTO @NombreCliente FROM CLIENTE WHERE IdCliente = @IdCliente;")
     sc.add(f"SET @IdPlantilla      := {plantilla};     -- maestro 39 según la carpeta '{carpeta}'")
     # Idioma: el detectado en el documento (extraer_campos.py, "_idioma"); si no se pudo, el del cliente 55.
     idioma = d.get("_idioma") if d.get("_idioma") in m.ids(4) else None
     if idioma is not None:
         sc.add(f"SET @IdIdioma         := {idioma};     -- maestro 4, detectado en el documento")
     else:
-        sc.add("SET @IdIdioma         := IFNULL((SELECT IdIdioma FROM CLIENTE WHERE IdCliente = @IdCliente), 1);"
-               "  -- no se detectó: el del cliente")
+        sc.add("SET @IdIdioma         := NULL;  -- no se detectó: el del cliente, o 1")
+        sc.add("SELECT IdIdioma INTO @IdIdioma FROM CLIENTE WHERE IdCliente = @IdCliente;")
+        sc.add("SET @IdIdioma         := IFNULL(@IdIdioma, 1);")
     sc.add("SET @IdClaseInforme   := 1;     -- siempre 1 en la migración")
     sc.add("SET @IdEstadoPedido   := 3;     -- maestro 40: 3 Aprobado")
     sc.add("SET @IdEstadoInforme  := 4;     -- maestro 53: 4 Aprobado")
@@ -346,10 +371,15 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
     sc.add()
     sc.add("START TRANSACTION;")
     sc.add()
-    sc.add("-- Idempotencia: si este archivo ya se migró, la subconsulta devuelve 2 filas y el script se detiene")
-    sc.add("-- con 'Subquery returns more than 1 row'. Si no existe devuelve NULL y sigue.")
-    sc.add("SET @ya_migrado := (SELECT IdInforme FROM INFORME WHERE UrlDocumento = @origen AND IFNULL(SoftDelete,0) = 0"
-           " UNION ALL SELECT IdInforme FROM INFORME WHERE UrlDocumento = @origen AND IFNULL(SoftDelete,0) = 0);")
+    sc.add("-- Idempotencia: si este archivo ya se migró, la consulta devuelve 2 filas y el script se detiene")
+    sc.add("-- con 'Result consisted of more than one row'. Si no existe no devuelve nada y sigue.")
+    sc.add("-- (SELECT ... INTO es lectura sin bloqueo; SET @x := (SELECT ...) bloquea cada fila que recorre)")
+    sc.add("SET @ya_migrado := NULL;")
+    sc.add("-- (ejecutar_sql.py ya revisó en memoria los informes existentes al arrancar; aquí solo mira los creados")
+    sc.add("--  después, Id > @MaxIdInforme. Sin ejecutar_sql.py revisa toda la tabla.)")
+    filtro = "IdInforme > IFNULL(@MaxIdInforme, 0) AND UrlDocumento = @origen AND IFNULL(SoftDelete,0) = 0"
+    sc.add(f"SELECT IdInforme INTO @ya_migrado FROM (SELECT IdInforme FROM INFORME WHERE {filtro}"
+           f" UNION ALL SELECT IdInforme FROM INFORME WHERE {filtro}) t;")
     sc.add()
 
     # ---- compañía investigada
@@ -519,15 +549,17 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         else:
             id_pais = m.por_texto(2, b.get("pais"))
             sc.add(f"-- Banco: {b.get('nombre')}")
-            sc.add(f"SET @IdBanco{j} := (SELECT IdBanco FROM BANCO WHERE IFNULL(SoftDelete,0) = 0"
+            bloquear(sc, f"banco:{b.get('nombre')}|{id_pais or ''}")
+            sc.add(f"SET @IdBanco{j} := NULL;")
+            sc.add(f"SELECT IdBanco INTO @IdBanco{j} FROM BANCO WHERE IFNULL(SoftDelete,0) = 0"
                    f" AND Nombre = {sc.lit(b.get('nombre'), 'BANCO.Nombre')}"
-                   f"{f' AND IdPais = {id_pais}' if id_pais else ''} ORDER BY IdBanco LIMIT 1);")
+                   f"{f' AND IdPais = {id_pais}' if id_pais else ''} ORDER BY IdBanco LIMIT 1;")
             columnas = {"IdPais": id_pais, "Nombre": b.get("nombre"), "Telefono": b.get("numerosTelefono"),
                         "UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0}
             columnas = {k: v for k, v in columnas.items() if v is not None}
             sc.add(f"INSERT INTO BANCO ({', '.join(columnas)}) SELECT "
                    f"{', '.join(sc.lit(v, f'BANCO.{k}') for k, v in columnas.items())} FROM DUAL WHERE @IdBanco{j} IS NULL;")
-            sc.add(f"SET @IdBanco{j} := IFNULL(@IdBanco{j}, LAST_INSERT_ID());")
+            sc.add(f"SET @IdBanco{j} := CAST(IFNULL(@IdBanco{j}, LAST_INSERT_ID()) AS UNSIGNED);")
             id_banco = f"@IdBanco{j}"
         sc.insert("INFORME_BANCO", {"IdInforme": "@IdInforme", "IdBanco": id_banco, "NumeroCuenta": b.get("numeroCuenta"),
                                     "Sectorista": b.get("sectoristaJefeCuenta"), "UsuCre": "@usuario", "FchCre": "@ahora",
@@ -550,6 +582,7 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
     generar_balances(sc, d, m)
 
     sc.add("COMMIT;")
+    sc.add("DO RELEASE_ALL_LOCKS();  -- suelta los candados de compañías/directivos/bancos")
     sc.add()
     sc.add("SELECT @IdPedido AS IdPedido, @IdInforme AS IdInforme, @IdCompania AS IdCompania;")
     sc.add()

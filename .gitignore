@@ -6,6 +6,8 @@ __pycache__/
 
 # Resultados de las pruebas (JSON y SQL generados por main.py)
 salidas/
+SPS Safety/
+CREDIT EXPORT PRUEBA/
 
 # Informes originales: no se suben al repositorio
 *.doc

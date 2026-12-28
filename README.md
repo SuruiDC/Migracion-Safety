@@ -112,7 +112,68 @@ Si `EXTRACCION_MONGO_URI` tiene valor, `main.py` registra cada informe en MongoD
 
 Sin URI, el script funciona igual y no registra nada.
 
-## Ejecutar el SQL en DBeaver
+## Regenerar los SQL tras actualizar el código (`regenerar_sql.py`)
+
+Cuando cambia `generar_sql.py` (tras un `git pull`), los `.sql` que ya tenías quedan desactualizados. Para
+rehacerlos a partir de tus `.json`, sin llamar a la IA y sin conectarse a la base:
+
+```powershell
+.\.venv\Scripts\python.exe regenerar_sql.py                 # todo salidas/
+.\.venv\Scripts\python.exe regenerar_sql.py "salidas\CREDIT EXPORT"
+```
+
+Conserva el `@origen` de cada script (la clave que evita cargar un informe dos veces). Hazlo **antes** de
+ejecutar los scripts en la base.
+
+## Ejecutar el SQL en lote (`ejecutar_sql.py`)
+
+Para cargar cientos de scripts. Corre cada `.sql` en su propia conexión y, si una sentencia falla, deshace
+solo ese informe y sigue con el siguiente: nunca queda un informe a medias.
+
+```powershell
+.\.venv\Scripts\python.exe ejecutar_sql.py --probar          # todo salidas/: ejecuta y deshace, no guarda nada
+.\.venv\Scripts\python.exe ejecutar_sql.py --limite 5        # guarda los 5 primeros (pide escribir SI)
+.\.venv\Scripts\python.exe ejecutar_sql.py                   # guarda todo salidas/
+.\.venv\Scripts\python.exe ejecutar_sql.py --reintentar salidas\ejecuciones\ejecucion_....csv
+```
+
+| Estado | Significa |
+|---|---|
+| `ok` | Guardado y la verificación del final cuadra. |
+| `revisar` | Guardado, pero alguna tabla no tiene las filas esperadas: revísalo en la aplicación. |
+| `ya_existia` | Ya hay un INFORME con ese `UrlDocumento`: no se ejecutó. Volver a correr todo es seguro. |
+| `error` | MySQL rechazó alguna sentencia: se deshizo todo ese informe. El mensaje queda en el log. |
+| `ok_prueba` / `revisar_prueba` | Lo mismo, en `--probar` (nada se guardó). |
+
+**Búsqueda en memoria (por defecto).** Al arrancar, el ejecutor lee una sola vez las compañías, los directivos
+y los informes existentes (lectura sin bloqueos, alrededor de un minuto) y le pasa a cada script los Id ya resueltos.
+Así los scripts no recorren las ~730.000 compañías en cada búsqueda. Lo que se crea durante la carga (por ti o por
+otra persona) lo siguen encontrando las consultas del script, pero solo entre los Id nuevos, usando la clave
+primaria. La memoria se vuelve a leer cada 1.000 scripts.
+
+```powershell
+.\.venv\Scripts\python.exe ejecutar_sql.py --validar-memoria      # compara 40 búsquedas en memoria contra SQL (solo lee)
+.\.venv\Scripts\python.exe ejecutar_sql.py --sin-memoria ...      # como antes: cada script recorre las tablas (lento)
+```
+
+Cada corrida deja un CSV en `salidas/ejecuciones/`. `--probar` encuentra los errores contra la base real sin
+guardar nada; solo deja huecos en los AUTO_INCREMENT. Conexión en `.env`: `EXTRACCION_DB_HOST`,
+`EXTRACCION_DB_PORT`, `EXTRACCION_DB_USER`, `EXTRACCION_DB_PASSWORD`, `EXTRACCION_DB_NAME`.
+
+**Entre varias personas a la vez:**
+- Si comparten la misma carpeta `salidas/`, cada una corre su parte: `--parte 1/3`, `--parte 2/3` y `--parte 3/3`.
+  El reparto depende solo de la ruta del archivo, así que nunca se solapan y entre las tres cubren todo.
+  Si cada persona generó sus propios scripts (su propio lote), no hace falta `--parte`.
+- Nunca ejecuten el mismo script dos personas a la vez: la protección contra duplicados no alcanza a frenar dos
+  ejecuciones simultáneas del mismo informe.
+- Si dos informes de personas distintas crean la misma compañía, directivo o banco al mismo tiempo, los scripts
+  usan candados (`GET_LOCK`): el segundo espera al primero y reutiliza lo que este creó. Si MySQL detecta que dos
+  scripts se esperan mutuamente, uno falla con `error` y basta con `--reintentar`.
+
+**Antes de la carga real:** respaldo de la base, `--probar` con todo, corregir los `error`, y revisar en la
+aplicación unos cuantos informes de una carga de prueba (`--limite 5`).
+
+## Ejecutar un SQL suelto en DBeaver
 
 1. Abre el `.sql` en **una pestaña nueva**: las variables `@` quedan vivas en la sesión y se mezclarían con las
    de otro script.
@@ -121,7 +182,9 @@ Sin URI, el script funciona igual y no registra nada.
 4. La última consulta compara lo esperado con lo insertado: todas las filas deben decir `OK`.
 
 Cada script es una transacción. Además no se puede ejecutar dos veces: si `INFORME.UrlDocumento` ya tiene ese
-informe, falla con "Subquery returns more than 1 row" y no inserta nada.
+informe, falla con "Result consisted of more than one row" y no inserta nada. Si el script falla a la mitad,
+ejecuta `ROLLBACK;` y cierra la pestaña: así se sueltan los candados (`GET_LOCK`) que tomó y no hace esperar a
+los demás.
 
 Las líneas `-- AVISO:` al inicio del script señalan valores que quedaron en NULL o se recortaron. Revísalas.
 
@@ -133,6 +196,9 @@ Las líneas `-- AVISO:` al inicio del script señalan valores que quedaron en NU
 | `extraer_campos.py` | Etapa A: texto del informe → JSON. También se puede usar solo (`--archivo` + `--secciones`). |
 | `generar_sql.py` | Etapa B: JSON → script SQL. También se puede usar solo (`--json`, `--origen`, `--salida`). |
 | `extractores.py` | Saca el texto de Word, PDF, XML, Excel y HTML. |
+| `ejecutar_sql.py` | Ejecuta en MySQL los `.sql` de `salidas/` en lote, con log y reintento de fallidos. |
+| `regenerar_sql.py` | Rehace los `.sql` de `salidas/` desde los `.json` con el generador actual (sin IA ni base). |
+| `memoria.py` | Lo usa `ejecutar_sql.py`: lee una vez las compañías, directivos e informes existentes y resuelve los Id en memoria. |
 | `registro.py` | Registro de informes procesados en MongoDB. |
 | `llm.py` | Llamadas a Claude (Anthropic, Bedrock o Claude Code local). |
 | `prompts/*.md` | Un prompt por sección del informe. Se editan directamente. |
