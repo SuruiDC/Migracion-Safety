@@ -15,6 +15,7 @@ import argparse
 import datetime
 import hashlib
 import json
+from decimal import ROUND_DOWN, Decimal
 import re
 import sys
 import unicodedata
@@ -23,7 +24,7 @@ from pathlib import Path
 CARPETA = Path(__file__).parent
 
 # Plantilla (maestro 39) según la carpeta de origen del informe.
-PLANTILLAS = {"CREDIT EXPORT": 2, "EC MEXICO": 3, "KRELLER": 4, "TURQUIA": 5, "TURK": 5, "SAFETY": 1}
+PLANTILLAS = {"CREDIT EXPORT": 2, "EC MEXICO": 3, "ESTUDIOS COMERCIALES": 3, "KRELLER": 4, "TURQUIA": 5, "TURK": 5, "SAFETY": 1}
 PLANTILLA_TURQUIA = 5  # todo balance de un informe de esta carpeta es estado financiero Turquía (5)
 
 
@@ -256,8 +257,9 @@ ID_CLIENTE_MIGRACION = 55  # todos los informes migrados van a este cliente
 # maestro 51 (ESTADO FINANCIERO) -> subtabla con las cuentas del periodo
 TABLA_BALANCE = {1: "INFORME_BALANCE_DESAGREGADO", 2: "INFORME_BALANCE_TOTALIZADO", 3: "INFORME_BALANCE_BANCO",
                  4: "INFORME_BALANCE_SEGURO", 5: "INFORME_BALANCE_TURQUIA"}
-# El formato Turquía (5) es solo para los informes de clientes de Turquía (carpeta de plantilla 5). En los demás,
-# un balance con el formato de informe de crédito (Current Total, Net Fixed, Net Sales, Profit...) es Totalizado (2):
+# El formato Turquía (5) es solo para los informes de clientes de Turquía (carpeta de plantilla 5). En los demás, un
+# balance con el formato de informe de crédito pasa a Totalizado (2) si todas sus cuentas caben ahí, y si no a
+# Desagregado (1): el balance puede quedar incompleto, pero ninguna fila extraída se queda sin guardar.
 # Totalizado <- Turquía (primera clave con valor)
 TURQUIA_A_TOTALIZADO = {
     "totalActivoCorriente": ("totalCorriente",), "totalActivoNoCorriente": ("activoFijoNeto",),
@@ -266,22 +268,63 @@ TURQUIA_A_TOTALIZADO = {
     "totalPatrimonio": ("totalPatrimonio",), "totalPasivoPatrimonio": ("totalPasivosPatrimonio",),
     "ingresosOrdinarios": ("ventasNetas",), "gananciaNeta": ("gananciaNeta", "ganancia"),
 }
-# columnas de la subtabla de Turquía que no son cuentas (no se pierden al pasar a Totalizado)
+# Turquía -> Desagregado (si dos cuentas caen en la misma columna se suman)
+TURQUIA_A_DESAGREGADO = {
+    "efectivo": "efectivoEquivalente", "existencias": "inventariosCorriente", "deudores": "cuentasCobrarCorriente",
+    "totalCorriente": "totalActivoCorriente", "bienesTongibles": "propiedadesPlantaEquipo",
+    "activosIntangibles": "intangibles", "activoFijoNeto": "totalActivoNoCorriente", "totalActivos": "totalActivo",
+    "prestamos": "otrosPasivosFinancierosCorriente", "acreedores": "cuentasPagarCorriente",
+    "pasivosCorrientes": "totalPasivoCorriente", "pasivosLargoPlazo": "otrosPasivosFinancierosNoCorriente",
+    "totalPasivosNoCorrientes": "totalPasivoNoCorriente", "totalPasivos": "totalPasivos",
+    "capital": "capitalEmitido", "reservas": "otrasReservasCapital", "resultadosAcumulados": "resultadosAcumulados",
+    "resultadoEjercicio": "otrasReservasPatrimonio", "otrasCuentas": "otrasReservasPatrimonio",
+    "totalPatrimonio": "totalPatrimonio", "totalPasivosPatrimonio": "totalPasivoPatrimonio",
+    "ventasNetas": "ingresosOrdinarios", "costoVentas": "costoVentas", "costoMateriales": "costoVentas",
+    "gananciaBruta": "gananciaBruta", "otrosGastosOperativos": "otrosGastosOperativos",
+    "costoEmpleados": "gastosAdministracion", "depreciacion": "gastosAdministracion",
+    "ingresosFinancieros": "ingresosFinancieros", "gastosFinancieros": "gastosFinancieros",
+    "interesesPagados": "gastosFinancieros", "ingresosExtraordinarios": "otrasGananciasPerdidas",
+    "gastosExtraordinarios": "otrasGananciasPerdidas", "gananciaAntesImpuestos": "gananciaAntesImpuestos",
+    "impuestos": "ingresoGastoImpuesto", "gananciaNeta": "gananciaNeta",
+}
+# subtotales que el sistema calcula (SP_Informe_Balance_*_Calcular): no son filas del balance
+CALCULADAS_TURQUIA = {"plFinanciero", "plExtraordinario", "ebit", "ebitda"}
+# en Desagregado los costos y gastos van en negativo (regla de SP_Informe_Balance_Desagregado_Calcular)
+NEGATIVAS_DESAGREGADO = {"costoVentas", "gastosVentas", "gastosAdministracion", "otrosGastosOperativos", "gastosFinancieros"}
+# columnas de la subtabla de Turquía que no son cuentas
 GENERALES_TURQUIA = {"tipoCambio", "ano", "idMoneda", "duracionPeriodo", "fechaBalance", "tipoBalanceTurquia",
                      "idNivelConfiabilidad"}
 
 
-def turquia_a_totalizado(cuentas: dict) -> tuple[dict, list]:
-    """Cuentas de Totalizado y las cuentas de Turquía con valor que no tienen equivalente (se descartan)."""
-    nuevas, usadas = {}, set()
-    for destino, origenes in TURQUIA_A_TOTALIZADO.items():
-        clave = next((k for k in origenes if cuentas.get(k) is not None), None)
-        if clave is not None:
-            nuevas[destino] = cuentas[clave]
-            usadas.add(clave)
-    usadas |= {k for origenes in TURQUIA_A_TOTALIZADO.values() for k in origenes}  # la alternativa no usada tampoco cuenta
-    descartadas = [k for k, v in cuentas.items() if v not in (None, 0) and k not in usadas and k not in GENERALES_TURQUIA]
-    return nuevas, descartadas
+def convertir_turquia(cuentas: dict) -> tuple[int, dict, list]:
+    """Balance Turquía de un informe que no es de Turquía -> (tipo 2 o 1, cuentas, cuentas sin columna)."""
+    con_valor = {k: v for k, v in cuentas.items()
+                 if k not in GENERALES_TURQUIA and k not in CALCULADAS_TURQUIA and v not in (None, 0)}
+    en_totalizado = {k for origenes in TURQUIA_A_TOTALIZADO.values() for k in origenes}
+    ambos_no_corrientes = "pasivosNoCorrientes" in con_valor and "totalPasivosNoCorrientes" in con_valor
+    if set(con_valor) <= en_totalizado and not ambos_no_corrientes:
+        nuevas = {}
+        for destino, origenes in TURQUIA_A_TOTALIZADO.items():
+            clave = next((k for k in origenes if con_valor.get(k) is not None), None)
+            if clave is not None:
+                nuevas[destino] = con_valor[clave]
+        return 2, nuevas, []
+    mapa = dict(TURQUIA_A_DESAGREGADO)
+    # "Non-current Liabilities" es el total si no hay otro total; si lo hay, es una cuenta más
+    mapa["pasivosNoCorrientes"] = "otrosPasivosNoFinancierosNoCorriente" if ambos_no_corrientes else "totalPasivoNoCorriente"
+    if "gananciaNeta" not in con_valor:
+        mapa["ganancia"] = "gananciaNeta"
+    nuevas, sin_columna = {}, []
+    for k, v in con_valor.items():
+        destino = mapa.get(k)
+        if destino is None:
+            if k != "ganancia":  # "Profit" repite la ganancia neta cuando esta ya vino
+                sin_columna.append(k)
+            continue
+        if destino in NEGATIVAS_DESAGREGADO:
+            v = -abs(v)
+        nuevas[destino] = nuevas.get(destino, 0) + v
+    return 1, nuevas, sin_columna
 
 
 SIN_COLUMNA_BALANCE = {"tipoBalanceTurquia"}  # lo devuelve el formateador pero no existe en INFORME_BALANCE_TURQUIA
@@ -294,6 +337,75 @@ def _fecha_valida(v):
         return datetime.date.fromisoformat(v.strip()).isoformat()
     except ValueError:
         return None
+
+
+# ---- ratios: fórmulas de SP_Informe_Balance_{Desagregado,Totalizado,Turquia}_Calcular (Banco y Seguro no tienen).
+# Decisión del usuario: se calculan con los totales que trae el documento (el detalle se suma solo si falta el total)
+# y se truncan a 2 decimales como el SP (TRUNCATE).
+# Endeudamiento: el SP usa pasivo corriente / patrimonio; los documentos, total pasivos / patrimonio. POR CONFIRMAR:
+# para usar el total de pasivos cambiar ENDEUDAMIENTO_CON_TOTAL_PASIVOS a True.
+ENDEUDAMIENTO_CON_TOTAL_PASIVOS = False
+
+# tipo -> (activo corriente, pasivo corriente, total pasivos, patrimonio, ventas, ganancia neta): cada uno es
+# (claves del total en orden de preferencia, claves del detalle que lo suman si falta el total)
+TOTALES_RATIOS = {
+    1: (("totalActivoCorriente",), ("efectivoEquivalente", "otrosActivosFinancierosCorriente", "cuentasCobrarCorriente",
+                                    "inventariosCorriente", "activosBiologicosCorriente", "activosImpuestosGanancias",
+                                    "otrosActivosNoFinancierosCorriente")),
+    2: (("totalActivoCorriente",), ()),
+    5: (("totalCorriente",), ("efectivo", "existencias", "deudores")),
+}
+PASIVO_CORRIENTE_RATIOS = {
+    1: (("totalPasivoCorriente",), ("otrosPasivosFinancierosCorriente", "cuentasPagarCorriente",
+                                    "beneficiosEmpleadosCorriente", "otrasProvisionesCorriente",
+                                    "impuestosGananciasCorriente", "otrosPasivosNoFinancierosCorriente")),
+    2: (("totalPasivoCorriente",), ()),
+    5: (("pasivosCorrientes",), ("prestamos", "acreedores")),
+}
+TOTAL_PASIVOS_RATIOS = {1: (("totalPasivos",), ()), 2: (("totalPasivos",), ()), 5: (("totalPasivos",), ())}
+PATRIMONIO_RATIOS = {
+    1: (("totalPatrimonio",), ("capitalEmitido", "primasEmision", "accionesInversion", "accionesCartera",
+                               "otrasReservasCapital", "resultadosAcumulados", "otrasReservasPatrimonio")),
+    2: (("totalPatrimonio",), ()),
+    5: (("totalPatrimonio",), ("capital", "reservas", "resultadosAcumulados", "resultadoEjercicio", "otrasCuentas")),
+}
+VENTAS_RATIOS = {1: ("ingresosOrdinarios",), 2: ("ingresosOrdinarios",), 5: ("ventasNetas",)}
+GANANCIA_RATIOS = {1: ("gananciaNeta",), 2: ("gananciaNeta",), 5: ("gananciaNeta", "ganancia")}
+
+
+def _monto(cuentas: dict, totales: tuple, detalle: tuple = ()):
+    """Total del documento; si falta, la suma del detalle presente; None si no hay ninguno."""
+    for k in totales:
+        if cuentas.get(k) is not None:
+            return Decimal(str(cuentas[k]))
+    partes = [Decimal(str(cuentas[k])) for k in detalle if cuentas.get(k) is not None]
+    return sum(partes) if partes else None
+
+
+def _truncar(x: Decimal) -> Decimal:
+    return x.quantize(Decimal("0.01"), rounding=ROUND_DOWN)  # TRUNCATE(x, 2) de MySQL: corta hacia el cero
+
+
+def calcular_ratios(tipo: int, cuentas: dict) -> dict:
+    """IndiceLiquidez, CapitalTrabajo, RatioEndeudamiento y RatioRentabilidad como los calcula el SP del formato."""
+    if tipo not in TOTALES_RATIOS:
+        return {}
+    ac = _monto(cuentas, *TOTALES_RATIOS[tipo])
+    pc = _monto(cuentas, *PASIVO_CORRIENTE_RATIOS[tipo])
+    deuda = _monto(cuentas, *TOTAL_PASIVOS_RATIOS[tipo]) if ENDEUDAMIENTO_CON_TOTAL_PASIVOS else pc
+    pat = _monto(cuentas, *PATRIMONIO_RATIOS[tipo])
+    ventas = _monto(cuentas, VENTAS_RATIOS[tipo])
+    ganancia = _monto(cuentas, GANANCIA_RATIOS[tipo])
+    r = {}
+    if pc:
+        r["indiceLiquidez"] = _truncar((ac or 0) / pc)
+    if ac is not None or pc is not None:  # el SP toma como 0 el que falte
+        r["capitalTrabajo"] = (ac or 0) - (pc or 0)
+    if pat:
+        r["ratioEndeudamiento"] = _truncar((deuda or 0) / pat * 100)
+    if ventas:
+        r["ratioRentabilidad"] = _truncar((ganancia or 0) / ventas * 100)
+    return {k: float(v) for k, v in r.items()}
 
 
 def generar_balances(sc: Script, d: dict, m: Maestros, plantilla: int):
@@ -311,11 +423,11 @@ def generar_balances(sc: Script, d: dict, m: Maestros, plantilla: int):
             continue
         cuentas = {k: v for k, v in (b.get("cuentaBalance") or {}).items() if k not in SIN_COLUMNA_BALANCE}
         if tipo == 5 and plantilla != PLANTILLA_TURQUIA:  # Turquía es solo para clientes de Turquía
-            tipo = 2
-            cuentas, descartadas = turquia_a_totalizado(cuentas)
-            if descartadas:
-                sc.avisos.append(f"balances[{j}]: formato de informe de crédito en un informe que no es de Turquía, va como "
-                                 f"Totalizado; sin columna en Totalizado, se descartan: {', '.join(descartadas)}")
+            tipo, cuentas, sin_columna = convertir_turquia(cuentas)
+            sc.avisos.append(f"balances[{j}]: vino como Turquía en un informe que no es de Turquía, va como "
+                             f"{'Totalizado' if tipo == 2 else 'Desagregado'}")
+            if sin_columna:
+                sc.avisos.append(f"balances[{j}]: sin columna en Desagregado, no se guardan: {', '.join(sin_columna)}")
         # El prompt completa fechas parciales y estima las que faltan (31/12 del año anterior a la emisión).
         fecha = _fecha_valida(b.get("fechaBalance"))
         if fecha is None:  # INFORME_BALANCE.Fecha es NOT NULL
@@ -328,7 +440,7 @@ def generar_balances(sc: Script, d: dict, m: Maestros, plantilla: int):
         # Igual que SP_Informe_Balance_Insertar (elige la subtabla según IdTipoEstadoFinanciero):
         #   INFORME_BALANCE.IdTipoEstadoFinanciero <- maestro 51 "ESTADO FINANCIERO" (1 Desagregado ... 5 Turquía) = `tipo`
         #   INFORME_BALANCE.IdTipoBalance          <- maestro 50 "TIPO_BALANCE" (1 Cerrado, 2 Situacional, 3 Resultados)
-        # Maestro 50: periodo de menos de 12 meses = Situacional (2); el resto, Cerrado (1). POR CONFIRMAR.
+        # Maestro 50: periodo de menos de 12 meses = Situacional (2); el resto, Cerrado (1). Confirmado.
         estado = 2 if isinstance(duracion, int) and 0 < duracion < 12 else 1
         var = f"@IdBalance{j}"
         sc.insert("INFORME_BALANCE", {
@@ -342,6 +454,7 @@ def generar_balances(sc: Script, d: dict, m: Maestros, plantilla: int):
             cuentas["fechaBalance"], cuentas["ano"] = fecha, int(fecha[:4])
             if "idMoneda" in cuentas:
                 cuentas["idMoneda"] = id_valido(cuentas["idMoneda"], m.ids(12), f"balances[{j}].cuentaBalance.idMoneda", sc)
+        cuentas.update(calcular_ratios(tipo, cuentas))
         fila = {"IdInformeBalance": var}
         fila.update({k[0].upper() + k[1:]: v for k, v in cuentas.items()})
         fila.update({"UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0})
