@@ -24,6 +24,13 @@ CARPETA = Path(__file__).parent
 
 # Plantilla (maestro 39) según la carpeta de origen del informe.
 PLANTILLAS = {"CREDIT EXPORT": 2, "EC MEXICO": 3, "KRELLER": 4, "TURQUIA": 5, "TURK": 5, "SAFETY": 1}
+PLANTILLA_TURQUIA = 5  # todo balance de un informe de esta carpeta es estado financiero Turquía (5)
+
+
+def plantilla_de(origen: str):
+    """Plantilla (maestro 39) según la carpeta de "carpeta/archivo"; None si no corresponde a ningún modelo."""
+    carpeta = origen.replace("\\", "/").split("/")[0].upper()
+    return next((v for k, v in PLANTILLAS.items() if k in carpeta), None)
 
 # Largo de las columnas varchar que reciben texto libre: si se excede, se corta y se avisa.
 LARGOS = {
@@ -249,6 +256,34 @@ ID_CLIENTE_MIGRACION = 55  # todos los informes migrados van a este cliente
 # maestro 51 (ESTADO FINANCIERO) -> subtabla con las cuentas del periodo
 TABLA_BALANCE = {1: "INFORME_BALANCE_DESAGREGADO", 2: "INFORME_BALANCE_TOTALIZADO", 3: "INFORME_BALANCE_BANCO",
                  4: "INFORME_BALANCE_SEGURO", 5: "INFORME_BALANCE_TURQUIA"}
+# El formato Turquía (5) es solo para los informes de clientes de Turquía (carpeta de plantilla 5). En los demás,
+# un balance con el formato de informe de crédito (Current Total, Net Fixed, Net Sales, Profit...) es Totalizado (2):
+# Totalizado <- Turquía (primera clave con valor)
+TURQUIA_A_TOTALIZADO = {
+    "totalActivoCorriente": ("totalCorriente",), "totalActivoNoCorriente": ("activoFijoNeto",),
+    "totalActivo": ("totalActivos",), "totalPasivoCorriente": ("pasivosCorrientes",),
+    "totalPasivoNoCorriente": ("totalPasivosNoCorrientes", "pasivosNoCorrientes"), "totalPasivos": ("totalPasivos",),
+    "totalPatrimonio": ("totalPatrimonio",), "totalPasivoPatrimonio": ("totalPasivosPatrimonio",),
+    "ingresosOrdinarios": ("ventasNetas",), "gananciaNeta": ("gananciaNeta", "ganancia"),
+}
+# columnas de la subtabla de Turquía que no son cuentas (no se pierden al pasar a Totalizado)
+GENERALES_TURQUIA = {"tipoCambio", "ano", "idMoneda", "duracionPeriodo", "fechaBalance", "tipoBalanceTurquia",
+                     "idNivelConfiabilidad"}
+
+
+def turquia_a_totalizado(cuentas: dict) -> tuple[dict, list]:
+    """Cuentas de Totalizado y las cuentas de Turquía con valor que no tienen equivalente (se descartan)."""
+    nuevas, usadas = {}, set()
+    for destino, origenes in TURQUIA_A_TOTALIZADO.items():
+        clave = next((k for k in origenes if cuentas.get(k) is not None), None)
+        if clave is not None:
+            nuevas[destino] = cuentas[clave]
+            usadas.add(clave)
+    usadas |= {k for origenes in TURQUIA_A_TOTALIZADO.values() for k in origenes}  # la alternativa no usada tampoco cuenta
+    descartadas = [k for k, v in cuentas.items() if v not in (None, 0) and k not in usadas and k not in GENERALES_TURQUIA]
+    return nuevas, descartadas
+
+
 SIN_COLUMNA_BALANCE = {"tipoBalanceTurquia"}  # lo devuelve el formateador pero no existe en INFORME_BALANCE_TURQUIA
 
 
@@ -261,7 +296,7 @@ def _fecha_valida(v):
         return None
 
 
-def generar_balances(sc: Script, d: dict, m: Maestros):
+def generar_balances(sc: Script, d: dict, m: Maestros, plantilla: int):
     balances = d.get("balances") or []
     if not balances:
         return
@@ -270,6 +305,17 @@ def generar_balances(sc: Script, d: dict, m: Maestros):
         if tipo not in TABLA_BALANCE or tipo not in m.ids(51):
             sc.avisos.append(f"balances[{j}]: tipo de estado financiero {tipo!r} desconocido, no se inserta")
             continue
+        if plantilla == PLANTILLA_TURQUIA and tipo != 5:  # sus cuentas son de otro formato: no van a la subtabla de Turquía
+            sc.avisos.append(f"balances[{j}]: informe de Turquía con estado financiero {tipo}, no se inserta "
+                             f"(reextraer la sección balances)")
+            continue
+        cuentas = {k: v for k, v in (b.get("cuentaBalance") or {}).items() if k not in SIN_COLUMNA_BALANCE}
+        if tipo == 5 and plantilla != PLANTILLA_TURQUIA:  # Turquía es solo para clientes de Turquía
+            tipo = 2
+            cuentas, descartadas = turquia_a_totalizado(cuentas)
+            if descartadas:
+                sc.avisos.append(f"balances[{j}]: formato de informe de crédito en un informe que no es de Turquía, va como "
+                                 f"Totalizado; sin columna en Totalizado, se descartan: {', '.join(descartadas)}")
         # El prompt completa fechas parciales y estima las que faltan (31/12 del año anterior a la emisión).
         fecha = _fecha_valida(b.get("fechaBalance"))
         if fecha is None:  # INFORME_BALANCE.Fecha es NOT NULL
@@ -292,7 +338,6 @@ def generar_balances(sc: Script, d: dict, m: Maestros):
             "UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0},
             comentario=f"balance {j + 1}: {fecha}{nota}")
         sc.add(f"SET {var} := LAST_INSERT_ID();")
-        cuentas = {k: v for k, v in (b.get("cuentaBalance") or {}).items() if k not in SIN_COLUMNA_BALANCE}
         if tipo == 5:  # la subtabla de Turquía repite fecha, año y moneda
             cuentas["fechaBalance"], cuentas["ano"] = fecha, int(fecha[:4])
             if "idMoneda" in cuentas:
@@ -311,7 +356,7 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
     directorio = d.get("directorioEjecutivo") or []
 
     carpeta = origen.replace("\\", "/").split("/")[0].upper()
-    plantilla = next((v for k, v in PLANTILLAS.items() if k in carpeta), None)
+    plantilla = plantilla_de(origen)
     if plantilla is None:  # el informe no está dentro de una carpeta con nombre de modelo
         plantilla = 1
         sc.avisos.append(f"Carpeta {origen.replace(chr(92), '/').split('/')[0]!r} no corresponde a ningún modelo "
@@ -365,8 +410,8 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
     sc.add("SET @IdEstadoInforme  := 4;     -- maestro 53: 4 Aprobado")
     sc.add("SET @IdRol            := 4;     -- maestro 8 (ROLES)")
     sc.add("SET @IdFormatoFecha   := 2;     -- maestro 65: dd/MM/yyyy")
-    sc.add("SET @OpExportacion    := 1;     -- POR CONFIRMAR IdTipoOperacion de INFORME_EXPORTACION_IMPORTACION")
-    sc.add("SET @OpImportacion    := 2;     -- POR CONFIRMAR")
+    sc.add("SET @OpExportacion    := 1;     -- IdTipoOperacion de INFORME_EXPORTACION_IMPORTACION: 1 exportación")
+    sc.add("SET @OpImportacion    := 2;     -- 2 importación")
     sc.add(f"SET @origen          := {sc.lit(origen, 'INFORME.UrlDocumento')};")
     sc.add()
     sc.add("START TRANSACTION;")
@@ -579,7 +624,7 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         sc.add()
 
     # ---- balances: INFORME_BALANCE (cabecera del periodo) + una fila en la subtabla de su formato
-    generar_balances(sc, d, m)
+    generar_balances(sc, d, m, plantilla)
 
     sc.add("COMMIT;")
     sc.add("DO RELEASE_ALL_LOCKS();  -- suelta los candados de compañías/directivos/bancos")

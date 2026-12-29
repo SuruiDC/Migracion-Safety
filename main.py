@@ -132,6 +132,9 @@ def procesar_informe(archivo: Path, secciones: dict, notas: str, rehacer: bool) 
         pendientes = secciones
 
     if pendientes:
+        if generar_sql.plantilla_de(origen) == generar_sql.PLANTILLA_TURQUIA:
+            notas = (notas + "\n" if notas else "") + ("This is a Turkey-model report: every financial statement in it "
+                                                       "is format 5 (tipoEstadoFinanciero = 5, Turquía).")
         peticion = extraer_campos.validar_request({"fileKey": str(archivo), "mimeType": mime_de(archivo),
                                                    "secciones": pendientes, "prompt": notas})
         nuevos, uso = extraer_campos.procesar(peticion, archivo.read_bytes())

@@ -130,7 +130,7 @@ Leyenda: ✅ directo · 🔁 necesita conversión · ⚠️ por confirmar · ❌
 ### INFORME_EXPORTACION_IMPORTACION ← ramoOperaciones.exportaciones[] / importaciones[]
 | Campo | Columna | Estado |
 |---|---|---|
-| (lista de origen) | IdTipoOperacion NOT NULL | 🔁 export/import → Id (¿qué valores?) |
+| (lista de origen) | IdTipoOperacion NOT NULL | 🔁 export/import → Id (1 exportación, 2 importación) |
 | año | Anio | ✅ (la llave lleva ñ) |
 | mes (uno solo) | MesInicio / MesFin | ⚠️ el modelo da un mes; la tabla un rango |
 | operacionesDeCambio | IdMoneda NOT NULL | 🔁 si viene null falla el insert |
