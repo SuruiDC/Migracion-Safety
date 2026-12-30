@@ -55,13 +55,19 @@ Synonyms: "nombre comercial", "trade name", "doing business as", "DBA", "brand n
 Client reference of the report, written in the heading, before the company data: "Reference : 72307-800327966" → "72307-800327966"; "REFERENCE | EM201700001" → "EM201700001"; Credit Export: "TRACKING No. 924171" → "924171".
 Copy it character by character, complete, with its hyphens, slashes and leading zeros. It is only the value of the "Reference" / "Referencia" / "Ref." / "TRACKING No." label of the heading, without the label: never the tax ID, the registry number, the "INF." number, a phone or the analyst code ("AR5"). null if there is no such label.
 
-### numeroInforme  (string | null)
-Report number of the EC-MEXICO heading, the value of the "INF." label: "INF. | 9209" → "9209". Copy it exactly. It is not the "REFERENCE" of the next line ("EM201700001"). null if the heading has no "INF." label.
-
 ### fechaInforme  (string | null)
 Date of the report, written in the heading: "Date of Request : 27/01/2025" (Turkey model), "DATE: May 30th, 2023" (Kreller), "FEBRUARY 27TH, 2017" (EC-MEXICO).
 Return it as YYYY-MM-DD: "27/01/2025" → "2025-01-27", "May 30th, 2023" → "2023-05-30", "February 22th, 2024" → "2024-02-22". Numeric dates are DD/MM/YYYY ("11/06/2024" → "2024-06-11"), unless the second number is greater than 12.
 Never use today's date nor any other date of the document (incorporation, interview, balance, exchange rate, registry consultation). null if the heading has no complete date.
+
+### tipoReporte  (string | null)
+Value of the "Type of Report" label of the heading (Turkey model), copied as written: "Type of Report : NORMAL" → "NORMAL". null if there is no such label.
+
+### analista  (string | null)
+Value of the "Analyst" label of the heading (Turkey model), copied as written: "Analyst : AR5" → "AR5". null if there is no such label.
+
+### traductor  (string | null)
+Value of the "Translator" label of the heading (Turkey model), copied as written: "Translator : DQ" → "DQ". null if there is no such label.
 
 ### pais  (string | null)
 Country of origin, registration, or headquarters.
@@ -173,7 +179,7 @@ IMPORTANT: Return null if the document has no such section. Never fill this fiel
 - `numeroTelefono`: "PHONE NUMBER(S)", "Phone", "TELÉFONO"; keep all numbers joined with " / ".
 - `correoElectronico`: "EMAIL", "E-mail", "CORREO ELECTRÓNICO".
 - `paginaWeb`: "WEBSITE", "Website", "PAGINA WEB".
-- `numeroReferencia`: "Reference :", "REFERENCE", "TRACKING No." (Credit Export). `numeroInforme`: "INF." (EC-MEXICO). `fechaInforme`: "Date of Request :" (Turkey model), "DATE:" (Kreller).
+- `numeroReferencia`: "Reference :", "REFERENCE", "TRACKING No." (Credit Export). `fechaInforme`: "Date of Request :" (Turkey model), "DATE:" (Kreller).
 - `idCalificacion`: "RATING", "CALIFICACIÓN CREDITICIA" (e.g. "SR1: RIESGO BAJO", "SAFETY REPORT 1: LOW RISK"): map the subject's rating (SR1…SR4 / low, potential, high, indefinite risk) to the list.
 - `idRecordPagos`: "PAYMENT RECORDS", "HISTORIAL DE PAGOS" (e.g. "5: SIN EXPERIENCIA CREDITICIA", "1: PAYMENTS PROMPT"): map the subject's value (1…6) to the list.
 - `observacionesIdentificacion`: "REMARKS OF IDENTIFICATION", "COMENTARIO DE IDENTIFICACIÓN", "OBSERVATIONS".

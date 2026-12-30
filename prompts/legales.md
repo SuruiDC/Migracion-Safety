@@ -116,7 +116,7 @@ Where: "COMMENTS ON RELATED COMPANIES", "COMENTARIO DE EMPRESAS RELACIONADAS", n
 Translate to Spanish and keep every fact (names, numbers, dates, amounts, IDs); do not summarise details away. Join separate items or paragraphs with " | ". If the report has this section but it only says that nothing was found or that the data is not available, return that sentence translated to Spanish (it is the content of the section). Return null only when the document has no such section or mention.
 
 ### condiciones  (string | null)
-Duration (term of existence) of the company as stated in its legal data; the system labels this field "Duración". Translate to Spanish and keep dates as written: "Indefinite" / "Unlimited" / "Undefined" / "Indefinido" → "Indefinida", "99 years" → "99 años", "100 years" → "100 años", "12/01/2034" → "12/01/2034", "30/08/2095 (99 years)" → "30/08/2095 (99 años)". When the row has an end date, always keep the date, together with the number of years if both are given; never drop one of them. If the row only has the years, return the years: do not calculate a date.
+Duration (term of existence) of the company as stated in its legal data; the system labels this field "Duración". Translate to Spanish and keep dates as written: "Unlimited" → "Ilimitada" (never "Indefinida"), "Indefinite" / "Undefined" / "Indefinido" → "Indefinida", "Perpetual" → "Perpetua", "99 years" → "99 años", "100 years" → "100 años", "12/01/2034" → "12/01/2034", "30/08/2095 (99 years)" → "30/08/2095 (99 años)". When the row has an end date, always keep the date, together with the number of years if both are given; never drop one of them. If the row only has the years, return the years: do not calculate a date.
 Where: the "Duration" / "DURATION" / "DURACIÓN" row, or the "TERM" row (Turkey model: "TERM | 99 years"), of the legal block, next to the incorporation date, city of registration ("Registered in", "CITY OF REGISTRATION"), registry ("REGISTRY NUMBER", "Registration", "Registry"), notary and notary office: EC-MEXICO legal table ("Duration | 99 years | Mercantile Registration": ignore the source column), Credit Export / Safety "LEGAL INFORMATION" table ("DURATION | Indefinite"), Kreller "Legal Structure & History" ("Duration: Unlimited"). Also "Plazo de duración", "Vigencia de la sociedad".
 Annotated templates write "Duration | (Terminos)": that "(Terminos)" is the old name of this field, not the credit terms. Payment or credit terms ("Terms | 30 days", "CREDIT TERMS") are not this field, but "TERM" inside "LEGAL INFORMATION" is. null if the duration is not stated.
 
@@ -185,6 +185,9 @@ In the form this field is labelled "Tipo de Personería Jurídica". Legal form o
 Guidance: "S.R.L.", "SRL", "Ltda", "LLC" → limited liability company; "S.A.S.", "SAS" → simplified joint-stock company; "S.A.", "SA", "Corp.", "Inc.", "Stock Company", "corporation" → corporation / sociedad anónima.
 {{LISTA_44}}
 - null if not mentioned or it cannot be matched to any listed option.
+
+### tipoEmpresaTexto  (string | null)
+Exact text of the "TYPE OF COMPANY" row, copied as written in the report, NOT translated and without mapping it to any list: "TYPE OF COMPANY | Stock Company of Variable Capital" → "Stock Company of Variable Capital". null if there is no such row.
 
 
 ### ultimaAmpliacion  (string | null)

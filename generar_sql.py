@@ -25,6 +25,8 @@ CARPETA = Path(__file__).parent
 
 # Plantilla (maestro 39) según la carpeta de origen del informe.
 PLANTILLAS = {"CREDIT EXPORT": 2, "EC MEXICO": 3, "ESTUDIOS COMERCIALES": 3, "KRELLER": 4, "TURQUIA": 5, "TURK": 5, "SAFETY": 1}
+PLANTILLA_CREDIT_EXPORT = 2
+PLANTILLA_EC_MEXICO = 3
 PLANTILLA_KRELLER = 4
 PLANTILLA_TURQUIA = 5  # todo balance de un informe de esta carpeta es estado financiero Turquía (5)
 
@@ -498,10 +500,11 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
     texto_cc_nac, tiempo_cc_nac = credito("comprasCreditoNacionalesDetalle")
     texto_cc_int, tiempo_cc_int = credito("comprasCreditoInternacionalesDetalle")
 
-    # Fecha del documento en lugar de la de carga. Turquía ("Date of Request"): PEDIDO.FchCre e INFORME.FchCre.
+    # Fecha del documento en lugar de la de carga. Turquía ("Date of Request") y EC México (debajo de
+    # REFERENCE): PEDIDO.FchCre e INFORME.FchCre; Turquía, además, PEDIDO.FchDesde/FchHasta.
     # Kreller ("DATE"): PEDIDO.FchDesde/FchHasta e INFORME.FchCre. Los demás modelos siguen con la fecha de carga.
     fecha_informe = _fecha_valida(ide.get("fechaInforme"))
-    if fecha_informe is None and plantilla in (PLANTILLA_KRELLER, PLANTILLA_TURQUIA):
+    if fecha_informe is None and plantilla in (PLANTILLA_EC_MEXICO, PLANTILLA_KRELLER, PLANTILLA_TURQUIA):
         sc.avisos.append(f"fechaInforme {ide.get('fechaInforme')!r}: sin fecha del documento, queda la fecha de carga")
     if ide and "observacionesIdentificacion" not in ide:
         sc.avisos.append("JSON extraído con los campos anteriores: faltan observaciones, referencia, fecha, calificación, "
@@ -510,8 +513,31 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
     if leg.get("tipoIncremento") and tipo_incremento is None:
         sc.avisos.append(f"Tipo de incremento {leg.get('tipoIncremento')!r} no está en el maestro 5")
 
-    # EC México trae su número de informe ("INF. | 9209"); los demás, un código propio de la migración
-    codigo = ide.get("numeroInforme") or "MIG-" + hashlib.sha1(origen.encode("utf-8")).hexdigest()[:12].upper()
+    # Las plantillas Kreller, Credit Export y Turquía no muestran INFORME.CodigoPostal: el código va también en la línea de la ciudad, como en el
+    # documento ("CEP: 78.890-000, Sorriso, Mato Grosso"; fuera de Brasil, "CP. 15063, Lima").
+    # En Credit Export y Turquía siempre "CP <código>": "CP 95660, North Highlands, California".
+    ubigeo, cp = ide.get("ciudadEstadoProvincia"), ide.get("codigoPostal")
+    if plantilla in (PLANTILLA_KRELLER, PLANTILLA_CREDIT_EXPORT, PLANTILLA_TURQUIA) and cp and str(cp) not in str(ubigeo or ""):
+        brasil = normalizar(ide.get("pais")) == "brasil"
+        etiqueta = "CP" if plantilla != PLANTILLA_KRELLER else "CEP:" if brasil else "CP."
+        ubigeo = ", ".join(x for x in (f"{etiqueta} {cp}", ubigeo) if x)
+
+    # Turquía: el tipo de empresa sale del texto exacto del documento contra el maestro 44; el Id de la IA solo decide
+    # entre opciones con el mismo texto ("Stock Company" está varias veces) o cuando el texto no está en el maestro.
+    tipo_empresa = leg.get("tipoEmpresa")
+    texto_empresa = normalizar(leg.get("tipoEmpresaTexto"))
+    if plantilla == PLANTILLA_TURQUIA and texto_empresa:
+        iguales = [r for r in m.t.get(44, []) if texto_empresa in (normalizar(r.get("string4")), normalizar(r.get("string1")))]
+        if not iguales:
+            sc.avisos.append(f"Tipo de empresa {leg.get('tipoEmpresaTexto')!r} no está tal cual en el maestro 44: queda el que eligió la IA")
+        elif tipo_empresa not in [r["num1"] for r in iguales]:
+            tipo_empresa = next((r for r in iguales if normalizar(r.get("string1")).startswith("sociedad")), iguales[0])["num1"]
+    sin_columna = {k: ide.get(k) for k in ("tipoReporte", "analista", "traductor") if ide.get(k)}
+    if sin_columna:  # están en el JSON; falta saber en qué tabla van
+        sc.avisos.append("Sin columna definida, no se guardan: " + ", ".join(f"{k} {v}" for k, v in sin_columna.items()))
+
+    # La aplicación muestra PEDIDO.Codigo como REFERENCE: lleva la referencia del documento; sin ella, un código propio
+    codigo = ide.get("numeroReferencia") or "MIG-" + hashlib.sha1(origen.encode("utf-8")).hexdigest()[:12].upper()
 
     sc.add(f"-- Migración de informe histórico: {origen}")
     sc.add("-- Generado por generar_sql.py. Ejecutar con el cliente mysql (se detiene en el primer error).")
@@ -570,10 +596,10 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         "NombreCliente": "@NombreCliente", "Investigado": ide.get("nombreEmpresa"), "IdPlantilla": "@IdPlantilla",
         "IdIdioma": "@IdIdioma", "IdClaseInforme": "@IdClaseInforme", "IdEstado": "@IdEstadoPedido",
         "NumReferencia": ide.get("numeroReferencia"),
-        "FchDesde": fecha_informe if plantilla == PLANTILLA_KRELLER else None,
-        "FchHasta": fecha_informe if plantilla == PLANTILLA_KRELLER else None,
+        "FchDesde": fecha_informe if plantilla in (PLANTILLA_KRELLER, PLANTILLA_TURQUIA) else None,
+        "FchHasta": fecha_informe if plantilla in (PLANTILLA_KRELLER, PLANTILLA_TURQUIA) else None,
         "Comentario": f"Migración de informe histórico ({origen})", "EsComplemento": 0,
-        "UsuCre": "@usuario", "FchCre": (fecha_informe if plantilla == PLANTILLA_TURQUIA else None) or "@ahora",
+        "UsuCre": "@usuario", "FchCre": (fecha_informe if plantilla in (PLANTILLA_EC_MEXICO, PLANTILLA_TURQUIA) else None) or "@ahora",
         "SoftDelete": 0,
     }, "Pedido de migración (uno por informe)")
     sc.add("SET @IdPedido := LAST_INSERT_ID();")
@@ -584,7 +610,7 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         "IdPedido": "@IdPedido", "IdTipoPersona": id_valido(ide.get("tipoPersona"), m.ids(1), "tipoPersona", sc),
         "IdCompania": "@IdCompania", "Nombre": ide.get("nombreEmpresa"), "NombreComercial": ide.get("nombreComercial"),
         "IdPais": pais_informe, "TaxIdType": tax_id_type, "TaxNum": ide.get("numeroIdentificacionFiscal"),
-        "Direccion": ide.get("direccionPrincipal"), "Ubigeo": ide.get("ciudadEstadoProvincia"),
+        "Direccion": ide.get("direccionPrincipal"), "Ubigeo": ubigeo,
         "CodigoPostal": ide.get("codigoPostal"),
         "Telefono": ide.get("numeroTelefono"), "Fax": ide.get("numeroFax"), "Email": ide.get("correoElectronico"),
         "PaginaWeb": ide.get("paginaWeb"),
@@ -592,7 +618,7 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         "IdClasificacion": id_valido(ide.get("idCalificacion"), m.ids(83), "idCalificacion", sc),
         "IdExperienciaPago": id_valido(ide.get("idRecordPagos"), m.ids(84), "idRecordPagos", sc),
         "ObservacionesIdentificacion": ide.get("observacionesIdentificacion"),
-        "IdTipoEmpresa": id_valido(leg.get("tipoEmpresa"), m.ids(44), "tipoEmpresa", sc),
+        "IdTipoEmpresa": id_valido(tipo_empresa, m.ids(44), "tipoEmpresa", sc),
         "FechaConstitucion": leg.get("fechaConstitucion"), "CiudadRegistro": leg.get("ciudadRegistro"),
         "IdNotaria": leg.get("notaria"), "IdNotario": leg.get("notario"), "IdRegistro": leg.get("registro"),
         "IdPlazo": leg.get("condiciones"),
@@ -643,7 +669,7 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         "FlgTieneInformacion": 1, "IdEstadoInforme": "@IdEstadoInforme", "IdRol": "@IdRol",
         "UrlDocumento": "@origen", "IdIdioma": "@IdIdioma", "IdFormatoFecha": "@IdFormatoFecha",
         "MigracionAprobado": 0, "UsuCre": "@usuario",
-        "FchCre": (fecha_informe if plantilla in (PLANTILLA_KRELLER, PLANTILLA_TURQUIA) else None) or "@ahora",
+        "FchCre": (fecha_informe if plantilla in (PLANTILLA_EC_MEXICO, PLANTILLA_KRELLER, PLANTILLA_TURQUIA) else None) or "@ahora",
         "SoftDelete": 0,
     }, "Informe")
     sc.add("SET @IdInforme := LAST_INSERT_ID();")

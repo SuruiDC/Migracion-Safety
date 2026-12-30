@@ -22,12 +22,12 @@ Leyenda: ✅ directo · 🔁 necesita conversión · ⚠️ por confirmar · ❌
 | paginaWeb | PaginaWeb varchar(512) | ✅ |
 | estadoActual (int, lista 7) | IdEstadoManual | ⚠️ confirmar que es la misma lista |
 | observacionesIdentificacion | ObservacionesIdentificacion | ✅ (antes se pedía como `datosAdicionales`, sin definición en el prompt) |
-| codigoPostal | CodigoPostal (también en COMPANIA nueva) | ✅ |
+| codigoPostal | CodigoPostal (también en COMPANIA nueva; en Kreller, Credit Export y Turquía, además, delante de la ciudad en Ubigeo) | ✅ |
 | idCalificacion (int, lista 83) | IdClasificacion | ✅ |
 | idRecordPagos (int, lista 84) | IdExperienciaPago | ✅ |
-| numeroReferencia ("Reference", "TRACKING No.") | PEDIDO.NumReferencia varchar(32) | ✅ única columna de referencia |
-| numeroInforme ("INF." de EC México) | PEDIDO.Codigo | ⚠️ por confirmar; sin INF., código MIG-… |
-| fechaInforme (AAAA-MM-DD) | Turquía: PEDIDO.FchCre e INFORME.FchCre · Kreller: PEDIDO.FchDesde/FchHasta e INFORME.FchCre | ✅ en los demás modelos no se usa |
+| numeroReferencia ("Reference", "TRACKING No.") | PEDIDO.Codigo (lo que la aplicación muestra como REFERENCE; sin referencia, MIG-…) y PEDIDO.NumReferencia varchar(32) | ✅ "INF." es el IdInforme de la base: no se extrae |
+| tipoReporte / analista / traductor (Turquía) | — | ⚠️ quedan en el JSON; falta definir tabla (¿ASIGNACION?) |
+| fechaInforme (AAAA-MM-DD) | Turquía y EC México: PEDIDO.FchCre e INFORME.FchCre · Kreller: PEDIDO.FchDesde/FchHasta e INFORME.FchCre | ✅ en los demás modelos no se usa |
 
 ### legales
 | Campo extraído | Columna | Estado |
@@ -204,8 +204,8 @@ Nombre NOT NULL ← nombre · IdPais ← pais 🔁 · Telefono varchar(128) ← 
 | IdClaseInforme NOT NULL | ✅ siempre 1 |
 | IdEstado NOT NULL | ⚠️ estado "terminado/entregado" |
 | NumReferencia varchar(32) | ✅ numeroReferencia |
-| FchDesde / FchHasta | ✅ Kreller: fechaInforme; los demás, NULL |
-| FchCre | ✅ Turquía: fechaInforme; los demás, fecha de carga |
+| FchDesde / FchHasta | ✅ Kreller y Turquía: fechaInforme; los demás, NULL |
+| FchCre | ✅ Turquía y EC México: fechaInforme; los demás, fecha de carga |
 | EsComplemento | 0 |
 | UsuCre / FchCre NOT NULL | usuario de migración |
 
