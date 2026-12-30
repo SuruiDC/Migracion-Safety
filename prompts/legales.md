@@ -116,14 +116,18 @@ Where: "COMMENTS ON RELATED COMPANIES", "COMENTARIO DE EMPRESAS RELACIONADAS", n
 Translate to Spanish and keep every fact (names, numbers, dates, amounts, IDs); do not summarise details away. Join separate items or paragraphs with " | ". If the report has this section but it only says that nothing was found or that the data is not available, return that sentence translated to Spanish (it is the content of the section). Return null only when the document has no such section or mention.
 
 ### condiciones  (string | null)
-Duration (term of existence) of the company as stated in its legal data; the system labels this field "Duración". Translate to Spanish and keep dates as written: "Indefinite" / "Unlimited" / "Undefined" / "Indefinido" → "Indefinida", "99 years" → "99 años", "100 years" → "100 años", "12/01/2034" → "12/01/2034", "30/08/2095 (99 years)" → "30/08/2095 (99 años)".
-Where: the "Duration" / "DURATION" / "DURACIÓN" row of the legal block, next to the incorporation date, city of registration ("Registered in", "CITY OF REGISTRATION"), registry ("REGISTRY NUMBER", "Registration", "Registry"), notary and notary office: EC-MEXICO legal table ("Duration | 99 years | Mercantile Registration": ignore the source column), Credit Export / Safety "LEGAL INFORMATION" table ("DURATION | Indefinite"), Kreller "Legal Structure & History" ("Duration: Unlimited"). Also "Plazo de duración", "Vigencia de la sociedad".
-Annotated templates write "Duration | (Terminos)": that "(Terminos)" is the old name of this field, not the credit terms. Payment or credit terms ("Terms | 30 days", "CREDIT TERMS") are not this field. null if the duration is not stated.
+Duration (term of existence) of the company as stated in its legal data; the system labels this field "Duración". Translate to Spanish and keep dates as written: "Indefinite" / "Unlimited" / "Undefined" / "Indefinido" → "Indefinida", "99 years" → "99 años", "100 years" → "100 años", "12/01/2034" → "12/01/2034", "30/08/2095 (99 years)" → "30/08/2095 (99 años)". When the row has an end date, always keep the date, together with the number of years if both are given; never drop one of them. If the row only has the years, return the years: do not calculate a date.
+Where: the "Duration" / "DURATION" / "DURACIÓN" row, or the "TERM" row (Turkey model: "TERM | 99 years"), of the legal block, next to the incorporation date, city of registration ("Registered in", "CITY OF REGISTRATION"), registry ("REGISTRY NUMBER", "Registration", "Registry"), notary and notary office: EC-MEXICO legal table ("Duration | 99 years | Mercantile Registration": ignore the source column), Credit Export / Safety "LEGAL INFORMATION" table ("DURATION | Indefinite"), Kreller "Legal Structure & History" ("Duration: Unlimited"). Also "Plazo de duración", "Vigencia de la sociedad".
+Annotated templates write "Duration | (Terminos)": that "(Terminos)" is the old name of this field, not the credit terms. Payment or credit terms ("Terms | 30 days", "CREDIT TERMS") are not this field, but "TERM" inside "LEGAL INFORMATION" is. null if the duration is not stated.
 
 ### domicilioFiscal  (string | null)
 Tax or legal domicile of the entity as stated in the document, with street, city, ZIP and country as written.
-Synonyms: "domicilio fiscal", "domicilio legal", "tax domicile", "fiscal address", "legal address", "registered office", "TAX DOMICILE AND ADMINISTRATIVE OFFICES", "ADMINISTRATIVE OFFICE, LEGAL ADDRESS".
-If the document only gives the main address in the identification header and says that it is also the tax domicile, use that address. null if not stated.
+Synonyms: "domicilio fiscal", "domicilio legal", "tax domicile", "fiscal address", "legal address", "registered office", "TAX DOMICILE AND ADMINISTRATIVE OFFICES", "ADMINISTRATIVE OFFICE, LEGAL ADDRESS", "TAX ADDRESS".
+Order of preference:
+1. A "TAX DOMICILE" line with its own address, even when it differs from the heading: "TAX DOMICILE: 2335 Gold River Rd Ste H Rancho Cucamonga 95670" → "2335 Gold River Rd Ste H Rancho Cucamonga 95670". The address may be on the next line.
+2. If that line only refers to the heading ("TAX DOMICILE and ADMINISTRATIVE OFFICES: Located at the heading address …"), the main address of the heading with its city, state and ZIP.
+3. The "FISCAL ADDRESS" of the heading with its city, state and ZIP.
+Return only the address, never the description of the premises. The tax domicile of a registered or resident agent is not the subject's. null if not stated.
 
 ### fechaConstitucion  (string | null)
 Date of incorporation or legal formation of the entity.
@@ -158,15 +162,18 @@ Synonyms: "operaciones de cambio de divisas", "operaciones cambiarias", "foreign
 
 ### patrimonioNeto  (number | null)
 Net equity or net worth of the entity. Return only the numeric decimal value — no currency symbols or labels.
-Synonyms: "patrimonio neto", "net equity", "net worth", "patrimonio", "capital y reservas", "equity", "activo neto".
+Synonyms: "patrimonio neto", "net equity", "net worth", "patrimonio", "capital y reservas", "equity", "activo neto", "NET WORTH".
+Take it from the "NET WORTH" row of the legal section; the text next to the amount ("(as of 31/12/2018)") goes to `comentarioPatrimonioNeto` and its currency to `monedaPatrimonioNeto`. Return the three together: never the amount without its currency when the row states it.
 
 ### registro  (string | null)
 Registration number, entry number, or record identifier in the public registry.
 Synonyms: "registro", "número de registro", "registration number", "ficha registral", "partida registral", "número de inscripción", "entry number", "asiento registral".
+Return the WHOLE content of the row as written in the report, not only the number: "REGISTRY NUMBER | Deed No 192, Volume 22, Book 1" → "Deed No 192, Volume 22, Book 1"; "REGISTRATION | Reg. No. 3458744, California Department of State: Division of Corporations" → the same complete text. Never shorten it to the bare number, never drop the volume, book, folio, entry or registry office, and never use the tax ID.
 
 ### tipoAcciones  (string | null)
 Type or class of shares or equity interests issued by the entity.
-Synonyms: "tipo de acciones", "clases de acciones", "share type", "class of shares", "acciones ordinarias", "acciones preferentes", "participaciones", "tipo de participación".
+Synonyms: "tipo de acciones", "clases de acciones", "share type", "class of shares", "acciones ordinarias", "acciones preferentes", "participaciones", "tipo de participación", "TYPE OF SHARES".
+Translate to Spanish ("Registered shares" → "Acciones nominativas"). If there is no such row, use an explicit statement of the legal section ("Its share capital is composed of registered shares without par value" → "Acciones nominativas sin valor nominal"). Never put here the value or the number of shares.
 
 ### tipoCambio  (number | null)
 The exchange rate value stated in the document. Return only the numeric decimal value — no currency symbols, labels, or text.
@@ -184,10 +191,16 @@ Guidance: "S.R.L.", "SRL", "Ltda", "LLC" → limited liability company; "S.A.S."
 Date of the most recent capital increase or amendment.
 Synonyms: "última ampliación", "última ampliación de capital", "last capital increase", "última modificación de capital", "aumento de capital", "última reforma estatutaria".
 Format: free text. If a complete date is given, return it as DD/MM/YYYY (e.g. "15 de marzo de 2001" → "15/03/2001", "2003-12-22" → "22/12/2003"). If only a year, a partial date or an approximate period is given, preserve the original wording translated to Spanish (e.g. "2003", "diciembre de 2003", "hace 5 años"). Return null if no date or period is found — including when the document states "Without increase", "Sin ampliación", or any equivalent.
+Return only the date: the words next to it go to `tipoIncremento` ("31/12/2000 (Capital increase)" → "31/12/2000"). It is never the incorporation date.
+
+### tipoIncremento  (string | null)
+Type of the last capital increase: the words written in the same row as its date, or instead of it. Return exactly one of these texts, in English: "Capital increase", "Share capital", "Unknown", "Capital decrease", "Without increase", "Latest known", "Latest registered".
+Examples: "31/12/2000 (Capital increase)" → "Capital increase"; "18/02/2011 (latest known)" or "Last Known" → "Latest known"; "Without increase" → "Without increase". null if the row does not exist or only has the date.
 
 ### valorAcciones  (number | null)
 Nominal or par value per share or equity unit. Return only the numeric decimal value — no currency symbols or labels.
-Synonyms: "valor de acciones", "valor nominal", "par value", "valor par", "valor de cada acción", "precio nominal", "valor unitario de acción".
+Synonyms: "valor de acciones", "valor nominal", "par value", "valor par", "valor de cada acción", "precio nominal", "valor unitario de acción", "VALUE OF SHARES".
+It is the value of ONE share ("Ps$1.00 Mexican peso" → 1.00), never the total capital nor the number of shares. null when the shares have no par value.
 
 
 ## Labels Used by Each Report Format
@@ -195,14 +208,15 @@ Synonyms: "valor de acciones", "valor nominal", "par value", "valor par", "valor
 - `tipoEmpresa` (form: "Tipo de Personería Jurídica"): "TYPE OF COMPANY", "Legal status", "TIPO DE PERSONERÍA JURÍDICA", "Legal form", "Corporation", "Natural Person with Business" / "Persona Natural con Negocio", "Stock Company of Variable Capital" (S.A. de C.V.), "Simplified Joint-Stock Company" (S.A.S.), "Closely-held Company" (S.A.C.).
 - `fechaConstitucion`: "INCORPORATION DATE", "Incorporation date", "FECHA DE CONSTITUCIÓN", "incorporated on …", "incorporated in 1979".
 - `ciudadRegistro`: place where the company was registered or incorporated: "CITY OF REGISTRATION", "Registered in", "REGISTRADA EN", "Inscrita en", "State of incorporation", "Jurisdiction", "incorporated … in <place>". It can be a state or province (e.g. "Delaware"). NEVER use the city of the current address unless the document says the company was registered there.
-- `registro`: "REGISTRY", "Registry", "REGISTRY NUMBER", "REGISTROS", "Registration Number", "Reg. No.", "Electronic Certificate No.", "Matrícula mercantil", "Folio Mercantil", "Partida electrónica" (e.g. "No. 3575482 Delaware Secretary of State", "Reg. No. 1461845").
+- `registro`: "REGISTRY", "Registry", "REGISTRATION", "REGISTRY NUMBER", "REGISTROS", "Registration Number", "Reg. No.", "Electronic Certificate No.", "Matrícula mercantil", "Folio Mercantil", "Partida electrónica" (e.g. "No. 3575482 Delaware Secretary of State", "Reg. No. 1461845").
 - `notario` / `notaria`: "NOTARY", "Notario Público No. 24 de …", "Notary office No. 24 of Bogota", "Corredor Público".
 - `capitalInicial`: "INITIAL CAPITAL", "Capital inicial", "Capital social", "Capital fundacional".
 - `monedaCapitalInicial` / `monedaCapitalDesembolsado` / `monedaPatrimonioNeto` / `monedaValorAcciones`: the symbol or ISO code written next to each amount ("Ps$ 50,000.00" → Mexican peso, "US$ 1,000,000.00" → US dollar). In EC-MEXICO and Credit Export reports the currency mark is usually inside the amount cell.
 - `comentarioCapitalInicial` / `comentarioPatrimonioNeto`: sentences or notes next to the capital / net worth rows ("capital expressed in the former currency", "net worth as of 31/12/2024").
 - `capitalDesembolsado` (form: "Capital Actual"): "CURRENT CAPITAL", "Capital actual", "PAID-UP CAPITAL", "Paid-up capital", "Capital pagado".
 - `patrimonioNeto`: "Net worth", "Patrimonio neto".
-- `ultimaAmpliacion`: "LAST CAPITAL INCREASE", "Última ampliación de capital".
+- `ultimaAmpliacion` / `tipoIncremento`: "LAST CAPITAL INCREASE", "DATE OF INCREASE", "Última ampliación de capital".
+- `tipoAcciones`: "TYPE OF SHARES", "Type of shares:".
 - `valorAcciones`: "VALUE OF SHARES", "Valor nominal de las acciones".
 - `obligacionBolsa`: "LISTED AT STOCK EXCHANGE", "Listed at the stock exchange", "COTIZA EN BOLSA".
 - `tipoCambio` / `monedaTipoCambio`: "EXCHANGE RATE", "TIPO DE CAMBIO ACTUAL" (e.g. "US$ 1.00 = Ps$ 17.48 Mexican pesos" → 17.48 and Mexican peso; "US$ 1.00 = S/. 3.40 Soles" → 3.40 and Peruvian sol).
@@ -211,8 +225,8 @@ Synonyms: "valor de acciones", "valor nominal", "par value", "valor par", "valor
 - `comentariosEmpresasRelacionadas` / `companiasRelacionadas`: "COMMENTS ON RELATED COMPANIES", "RELATED COMPANIES", "Related Companies", "EMPRESAS RELACIONADAS".
 - EC-MEXICO legal table: "Incorporation date" may hold a whole sentence ("It was incorporated on August 30, 1996 under Volume 434, Entry 1320 of the Public Registry of Costa Rica before notary Odio Rohrmoser Edgar Fernando") → `fechaConstitucion` 30/08/1996, `registro` "Volume 434, Entry 1320", `notario` "Odio Rohrmoser Edgar Fernando". Other rows: "Legal status" (`tipoEmpresa`), "Registered in" (`ciudadRegistro`), "Registry", "Initial capital", "Paid-up capital", "Last increase" (`ultimaAmpliacion`), "Share value" / "Value of Shares" (`valorAcciones`, e.g. "C/. 1,000.00 Colones (771,140 acciones)" → 1000), "Net worth" (`patrimonioNeto`), "Duration", "Listed at stock exchange". "Company Description" is `antecedentes`.
 - EC-MEXICO related companies are in the OPERATIONS table, row "Related Companies", items separated by " / " with name, tax ID and country ("INMOBILIARIA MUSCOR SA, CJ 3-101-60201, Costa Rica"; "SADESA INVERSORA SA - CUIT 30-71128373-7 (Argentina)"). Narrative text in that row (e.g. "The subject is a subsidiary of SADESA GROUP…") goes to `comentariosEmpresasRelacionadas`.
-- `condiciones`: the company "DURATION" / "Duration" row, annotated "(Terminos)" in the templates ("Indefinite" → "Indefinida", "99 years" → "99 años", "30/08/2095 (99 years)" → "30/08/2095 (99 años)").
-- `domicilioFiscal`: "Tax domicile" row (EC-MEXICO legal table), "FISCAL ADDRESS" (Credit Export).
+- `condiciones`: the company "DURATION" / "Duration" / "TERM" row, annotated "(Terminos)" in the templates ("Indefinite" → "Indefinida", "99 years" → "99 años", "30/08/2095 (99 years)" → "30/08/2095 (99 años)").
+- `domicilioFiscal`: "Tax domicile" row (EC-MEXICO legal table); "TAX DOMICILE" line of "OFFICES.-" and, if there is none, "FISCAL ADDRESS" (Credit Export).
 - `tipoCambio` / `monedaTipoCambio`: "EXCHANGE RATE | US$1.00 = Ps$17.50" (Credit Export legal table).
 - `antecedentes`: "BACKGROUND.-" (Credit Export), "Company Description" (EC-MEXICO: incorporation, registries, name changes, restructurings, how the business started), the narrative paragraphs of "Legal Structure & History" (Kreller: "The company started under the corporate name of …", mergers).
 - `aspectosLegales`: "LEGAL ASPECTS.-" (Credit Export: public deed, notary, chamber memberships, "It was not possible to obtain … the total number of members").
@@ -226,6 +240,6 @@ Synonyms: "valor de acciones", "valor nominal", "par value", "valor par", "valor
 3. USER ADDITIONAL NOTES override the default rules when there is a conflict.
 4. Map values only when there is a clear semantic match — do not guess.
 5. String values: trim excess whitespace; preserve the original text otherwise. For lists, join them with " | ".
-6. The enum fields (monedaTipoCambio, operacionesCambioDivisas, tipoEmpresa) must be integers, never strings.
+6. tipoEmpresa must be an integer, never a string. The currency fields are ISO 4217 codes (strings), as stated in CURRENCY FIELDS.
 7. Output is ONLY the JSON object. No text before or after.
 8. monedaTipoCambio must return null only if the currency cannot be reasonably matched to any listed option by its name, ISO code, or common symbol. Match by the name, ISO code or symbol, always looking up the ID in the MONEDA list above (never reuse an ID from memory or from another report). Return null only for currencies not present in the list at all.

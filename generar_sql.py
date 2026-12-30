@@ -25,6 +25,7 @@ CARPETA = Path(__file__).parent
 
 # Plantilla (maestro 39) según la carpeta de origen del informe.
 PLANTILLAS = {"CREDIT EXPORT": 2, "EC MEXICO": 3, "ESTUDIOS COMERCIALES": 3, "KRELLER": 4, "TURQUIA": 5, "TURK": 5, "SAFETY": 1}
+PLANTILLA_KRELLER = 4
 PLANTILLA_TURQUIA = 5  # todo balance de un informe de esta carpeta es estado financiero Turquía (5)
 
 
@@ -40,11 +41,11 @@ LARGOS = {
     "INFORME.IdNotaria": 255, "INFORME.IdNotario": 255, "INFORME.IdRegistro": 255, "INFORME.IdPlazo": 50,
     "INFORME.FechaUltimoIncremento": 255, "INFORME.ComentarioCapitalInicial": 255,
     "INFORME.ComentarioPatrimonioNeto": 255, "INFORME.TipoAcciones": 255, "INFORME.Actividad": 255,
-    "INFORME.UrlDocumento": 500,
+    "INFORME.UrlDocumento": 500, "INFORME.CodigoPostal": 50, "INFORME_CAMPOS_EXTRA.DomicilioFiscal": 512,
     "COMPANIA.NombreCompleto": 255, "COMPANIA.NumeroDocumento": 255, "COMPANIA.Telefono": 128,
     "COMPANIA.Direccion": 255, "COMPANIA.CiudadProvinciaEstado": 255, "COMPANIA.CodigoPostal": 32,
     "COMPANIA.NombreComercial": 255, "BANCO.Nombre": 255, "BANCO.Telefono": 128,
-    "PEDIDO.Codigo": 50, "PEDIDO.NumeroDocumento": 50, "PEDIDO.NombreCliente": 255, "PEDIDO.Investigado": 255,
+    "PEDIDO.Codigo": 50, "PEDIDO.NumReferencia": 32, "PEDIDO.NumeroDocumento": 50, "PEDIDO.NombreCliente": 255, "PEDIDO.Investigado": 255,
     "INFORME_PROVEEDOR.NumeroDocumento": 100, "INFORME_PROVEEDOR.NombreContacto": 255,
     "INFORME_PROVEEDOR.Telefono": 255, "INFORME_PROVEEDOR.ComienzoNegociaciones": 255,
     "INFORME_BANCO.NumeroCuenta": 255, "INFORME_BANCO.Sectorista": 500,
@@ -497,7 +498,20 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
     texto_cc_nac, tiempo_cc_nac = credito("comprasCreditoNacionalesDetalle")
     texto_cc_int, tiempo_cc_int = credito("comprasCreditoInternacionalesDetalle")
 
-    codigo = "MIG-" + hashlib.sha1(origen.encode("utf-8")).hexdigest()[:12].upper()
+    # Fecha del documento en lugar de la de carga. Turquía ("Date of Request"): PEDIDO.FchCre e INFORME.FchCre.
+    # Kreller ("DATE"): PEDIDO.FchDesde/FchHasta e INFORME.FchCre. Los demás modelos siguen con la fecha de carga.
+    fecha_informe = _fecha_valida(ide.get("fechaInforme"))
+    if fecha_informe is None and plantilla in (PLANTILLA_KRELLER, PLANTILLA_TURQUIA):
+        sc.avisos.append(f"fechaInforme {ide.get('fechaInforme')!r}: sin fecha del documento, queda la fecha de carga")
+    if ide and "observacionesIdentificacion" not in ide:
+        sc.avisos.append("JSON extraído con los campos anteriores: faltan observaciones, referencia, fecha, calificación, "
+                         "récord de pagos y código postal (volver a extraer con --rehacer)")
+    tipo_incremento = m.por_texto(5, leg.get("tipoIncremento"), ("string4", "string1"))
+    if leg.get("tipoIncremento") and tipo_incremento is None:
+        sc.avisos.append(f"Tipo de incremento {leg.get('tipoIncremento')!r} no está en el maestro 5")
+
+    # EC México trae su número de informe ("INF. | 9209"); los demás, un código propio de la migración
+    codigo = ide.get("numeroInforme") or "MIG-" + hashlib.sha1(origen.encode("utf-8")).hexdigest()[:12].upper()
 
     sc.add(f"-- Migración de informe histórico: {origen}")
     sc.add("-- Generado por generar_sql.py. Ejecutar con el cliente mysql (se detiene en el primer error).")
@@ -546,7 +560,7 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         "idTipoPersona": id_valido(ide.get("tipoPersona"), m.ids(1), "identificacion.tipoPersona", sc),
         "idTipoDocumento": tax_id_type, "numeroDocumento": ide.get("numeroIdentificacionFiscal"),
         "idPais": pais_informe, "telefono": ide.get("numeroTelefono"), "direccion": ide.get("direccionPrincipal"),
-        "ciudad": ide.get("ciudadEstadoProvincia"),
+        "ciudad": ide.get("ciudadEstadoProvincia"), "codigoPostal": ide.get("codigoPostal"),
     }, m, marcar_informacion=True)
     sc.add()
 
@@ -555,8 +569,12 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         "Codigo": codigo, "IdCliente": "@IdCliente", "NumeroDocumento": ide.get("numeroIdentificacionFiscal"),
         "NombreCliente": "@NombreCliente", "Investigado": ide.get("nombreEmpresa"), "IdPlantilla": "@IdPlantilla",
         "IdIdioma": "@IdIdioma", "IdClaseInforme": "@IdClaseInforme", "IdEstado": "@IdEstadoPedido",
+        "NumReferencia": ide.get("numeroReferencia"),
+        "FchDesde": fecha_informe if plantilla == PLANTILLA_KRELLER else None,
+        "FchHasta": fecha_informe if plantilla == PLANTILLA_KRELLER else None,
         "Comentario": f"Migración de informe histórico ({origen})", "EsComplemento": 0,
-        "UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0,
+        "UsuCre": "@usuario", "FchCre": (fecha_informe if plantilla == PLANTILLA_TURQUIA else None) or "@ahora",
+        "SoftDelete": 0,
     }, "Pedido de migración (uno por informe)")
     sc.add("SET @IdPedido := LAST_INSERT_ID();")
     sc.add()
@@ -567,10 +585,13 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         "IdCompania": "@IdCompania", "Nombre": ide.get("nombreEmpresa"), "NombreComercial": ide.get("nombreComercial"),
         "IdPais": pais_informe, "TaxIdType": tax_id_type, "TaxNum": ide.get("numeroIdentificacionFiscal"),
         "Direccion": ide.get("direccionPrincipal"), "Ubigeo": ide.get("ciudadEstadoProvincia"),
+        "CodigoPostal": ide.get("codigoPostal"),
         "Telefono": ide.get("numeroTelefono"), "Fax": ide.get("numeroFax"), "Email": ide.get("correoElectronico"),
         "PaginaWeb": ide.get("paginaWeb"),
         "IdEstadoManual": id_valido(ide.get("estadoActual"), m.ids(7), "estadoActual", sc),
-        "ObservacionesIdentificacion": ide.get("datosAdicionales"),
+        "IdClasificacion": id_valido(ide.get("idCalificacion"), m.ids(83), "idCalificacion", sc),
+        "IdExperienciaPago": id_valido(ide.get("idRecordPagos"), m.ids(84), "idRecordPagos", sc),
+        "ObservacionesIdentificacion": ide.get("observacionesIdentificacion"),
         "IdTipoEmpresa": id_valido(leg.get("tipoEmpresa"), m.ids(44), "tipoEmpresa", sc),
         "FechaConstitucion": leg.get("fechaConstitucion"), "CiudadRegistro": leg.get("ciudadRegistro"),
         "IdNotaria": leg.get("notaria"), "IdNotario": leg.get("notario"), "IdRegistro": leg.get("registro"),
@@ -580,7 +601,7 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         "ComentarioCapitalInicial": leg.get("comentarioCapitalInicial"),
         "CapitalPagado": leg.get("capitalDesembolsado"),
         "IdMonedaCapitalPagado": id_valido(leg.get("monedaCapitalDesembolsado"), m.ids(12), "monedaCapitalDesembolsado", sc),
-        "FechaUltimoIncremento": leg.get("ultimaAmpliacion"),
+        "FechaUltimoIncremento": leg.get("ultimaAmpliacion"), "IdTipoIncremento": tipo_incremento,
         "PatrimonioNeto": leg.get("patrimonioNeto"),
         "IdMonedaPatrimonioNeto": id_valido(leg.get("monedaPatrimonioNeto"), m.ids(12), "monedaPatrimonioNeto", sc),
         "ComentarioPatrimonioNeto": leg.get("comentarioPatrimonioNeto"),
@@ -621,13 +642,21 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         "InformacionGeneral": dg.get("informacionGeneral"), "OpinionCredito": dg.get("opinionCredito"),
         "FlgTieneInformacion": 1, "IdEstadoInforme": "@IdEstadoInforme", "IdRol": "@IdRol",
         "UrlDocumento": "@origen", "IdIdioma": "@IdIdioma", "IdFormatoFecha": "@IdFormatoFecha",
-        "MigracionAprobado": 0, "UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0,
+        "MigracionAprobado": 0, "UsuCre": "@usuario",
+        "FchCre": (fecha_informe if plantilla in (PLANTILLA_KRELLER, PLANTILLA_TURQUIA) else None) or "@ahora",
+        "SoftDelete": 0,
     }, "Informe")
     sc.add("SET @IdInforme := LAST_INSERT_ID();")
     sc.insert("INFORME_PEDIDO", {"IdPedido": "@IdPedido", "IdInforme": "@IdInforme", "IdIdioma": "@IdIdioma",
                                  "IdEstado": "@IdEstadoInforme", "IdRol": "@IdRol", "UsuCre": "@usuario",
                                  "FchCre": "@ahora", "SoftDelete": 0})
     sc.add()
+
+    # ---- campos extra: hoy solo el domicilio fiscal
+    if leg.get("domicilioFiscal"):
+        sc.insert("INFORME_CAMPOS_EXTRA", {"IdInforme": "@IdInforme", "DomicilioFiscal": leg.get("domicilioFiscal"),
+                                           "UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0}, "Domicilio fiscal")
+        sc.add()
 
     # ---- locales: uno por cada local del informe (los JSON anteriores traían un solo local suelto)
     locales = [x for x in (ramo.get("locales") or []) if isinstance(x, dict)]

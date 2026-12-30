@@ -51,6 +51,18 @@ Synonyms: "razón social", "company name", "legal name", "registered name", "bus
 Trade or commercial name (may differ from legal name).
 Synonyms: "nombre comercial", "trade name", "doing business as", "DBA", "brand name", "marca", "nombre de fantasía".
 
+### numeroReferencia  (string | null)
+Client reference of the report, written in the heading, before the company data: "Reference : 72307-800327966" → "72307-800327966"; "REFERENCE | EM201700001" → "EM201700001"; Credit Export: "TRACKING No. 924171" → "924171".
+Copy it character by character, complete, with its hyphens, slashes and leading zeros. It is only the value of the "Reference" / "Referencia" / "Ref." / "TRACKING No." label of the heading, without the label: never the tax ID, the registry number, the "INF." number, a phone or the analyst code ("AR5"). null if there is no such label.
+
+### numeroInforme  (string | null)
+Report number of the EC-MEXICO heading, the value of the "INF." label: "INF. | 9209" → "9209". Copy it exactly. It is not the "REFERENCE" of the next line ("EM201700001"). null if the heading has no "INF." label.
+
+### fechaInforme  (string | null)
+Date of the report, written in the heading: "Date of Request : 27/01/2025" (Turkey model), "DATE: May 30th, 2023" (Kreller), "FEBRUARY 27TH, 2017" (EC-MEXICO).
+Return it as YYYY-MM-DD: "27/01/2025" → "2025-01-27", "May 30th, 2023" → "2023-05-30", "February 22th, 2024" → "2024-02-22". Numeric dates are DD/MM/YYYY ("11/06/2024" → "2024-06-11"), unless the second number is greater than 12.
+Never use today's date nor any other date of the document (incorporation, interview, balance, exchange rate, registry consultation). null if the heading has no complete date.
+
 ### pais  (string | null)
 Country of origin, registration, or headquarters.
 Synonyms: "país", "country", "nación", "país de origen", "país de registro".
@@ -113,23 +125,39 @@ Guidance: active → "activo", "active", "en operación", "operating", "en activ
 ### codigoPostal  (string | null)
 Postal or ZIP code of the main address.
 Synonyms: "código postal", "ZIP", "ZIP code", "postal code", "CP", "C.P.", "CEP", "postcode".
-Return only the code exactly as written. null if not stated.
+Return only the code as written, without the label or parentheses: "C.P. 54060" → "54060", "CP. (15063), Lima" → "15063", "CEP 47.970-000" → "47.970-000", "North Highlands, California 95660" → "95660", "Richmond, BC V6X 3Y1" → "V6X 3Y1". Do not repeat it in `ciudadEstadoProvincia`. Take it only from the subject's main address, never from a branch, an agent or the requested address. null if not stated: never deduce it from the city.
 
 ### idCalificacion  (integer | null)
 Credit rating assigned to the entity, mapped to an ID from the CALIFICACION list below (format: `- ID = description`).
 Synonyms: "calificación", "rating", "credit rating", "clasificación de riesgo", "risk rating".
 Only return a value if a rating is explicitly stated in the document and clearly matches one option. Never infer it. null otherwise.
+The report is usually in English and the list is in Spanish. Use this equivalence:
+- 1 = "SR.1", "1: LOW RISK", "Low Risk"
+- 2 = "SR.2", "2: POTENTIAL RISK", "Potential Risk"
+- 3 = "SR.3", "3: HIGH RISK", "High Risk"
+- 4 = "SR.4", "4: INDEFINITE RISK", "Indefinite Risk, due to few information"
+The value is the one in the subject's own row ("RATING | 1: LOW RISK" → 1), not the "TYPE OF RATING" legend that explains the four categories. A "RATING | PROMPT" row inside a supplier block is the supplier's rating, not this field.
 {{LISTA_83}}
 
 ### idRecordPagos  (integer | null)
 Payment record / payment behaviour of the entity, mapped to an ID from the RECORD DE PAGOS list below (format: `- ID = description`).
 Synonyms: "record de pagos", "payment record", "payment experience", "comportamiento de pago", "experiencia de pago", "hábito de pago".
 Only return a value if it is explicitly stated in the document and clearly matches one option. Never infer it. null otherwise.
+The report is usually in English and the list is in Spanish. Use this equivalence:
+- 1 = "Prompt Payments"
+- 2 = "Prompt and sometimes slow payments"
+- 3 = "Payments usually slow"
+- 4 = "Debtors, slow payments or suspension of payments"
+- 5 = "Without Credit Experience"
+- 6 = "Closed Credit"
+The value is the one in the subject's own row ("PAYMENT RECORDS | 1 : PROMPT PAYMENTS" → 1), not the "TRADE AND BANK COMMITMENTS" legend that explains the six options. It is independent from `idCalificacion`: never copy one into the other. Supplier ratings and supplier comments are not this field.
 {{LISTA_84}}
 
 ### observacionesIdentificacion  (string | null)
 Content of the identification remarks section of the report. Look for a section, heading or table row titled (any language or case) "REMARKS OF IDENTIFICATION", "IDENTIFICATION REMARKS", "OBSERVATIONS", "OBSERVACIONES", "OBSERVACIONES DE IDENTIFICACIÓN", "OBSERVACIONES DE LA IDENTIFICACIÓN", "COMENTARIOS DE IDENTIFICACIÓN", "NOTES ON IDENTIFICATION" or equivalent. It usually appears right after the identification header (company name, address, phones, tax ID) and before "CREDIT OPINION".
 Return the whole text of that section translated to Spanish, keeping every item (e.g. other e-mail addresses, address clarifications, verification notes). Join separate items with " | ". Do not include text from other sections (credit opinion, rating, history, etc.).
+It is a faithful translation of that text, not a summary of the report. Example: "REMARKS OF IDENTIFICATION | Other emails: ventas@febare.com.mx No fax number was found. This report was requested with the address: Recursos Metalúrgicos No. 27 … MEXICO Tlalnepantla, which is badly written. Please notice that the correct data is detailed above." → "Otros correos: ventas@febare.com.mx | No se encontró número de fax. | Este reporte fue solicitado con la dirección: Recursos Metalúrgicos No. 27 … MEXICO Tlalnepantla, la cual está mal escrita. Tenga en cuenta que los datos correctos se detallan arriba."
+Company type, incorporation date, registry, duration, capital, sector, sales, employees or suppliers never belong here.
 IMPORTANT: Return null if the document has no such section. Never fill this field with other information found elsewhere in the document.
 
 
@@ -145,14 +173,15 @@ IMPORTANT: Return null if the document has no such section. Never fill this fiel
 - `numeroTelefono`: "PHONE NUMBER(S)", "Phone", "TELÉFONO"; keep all numbers joined with " / ".
 - `correoElectronico`: "EMAIL", "E-mail", "CORREO ELECTRÓNICO".
 - `paginaWeb`: "WEBSITE", "Website", "PAGINA WEB".
+- `numeroReferencia`: "Reference :", "REFERENCE", "TRACKING No." (Credit Export). `numeroInforme`: "INF." (EC-MEXICO). `fechaInforme`: "Date of Request :" (Turkey model), "DATE:" (Kreller).
 - `idCalificacion`: "RATING", "CALIFICACIÓN CREDITICIA" (e.g. "SR1: RIESGO BAJO", "SAFETY REPORT 1: LOW RISK"): map the subject's rating (SR1…SR4 / low, potential, high, indefinite risk) to the list.
-- `idRecordPagos`: "PAYMENT RECORDS", "HISTORIAL DE PAGOS", "Payments" (e.g. "5: SIN EXPERIENCIA CREDITICIA", "1: PAYMENTS PROMPT"): map the subject's value (1…6) to the list.
+- `idRecordPagos`: "PAYMENT RECORDS", "HISTORIAL DE PAGOS" (e.g. "5: SIN EXPERIENCIA CREDITICIA", "1: PAYMENTS PROMPT"): map the subject's value (1…6) to the list.
 - `observacionesIdentificacion`: "REMARKS OF IDENTIFICATION", "COMENTARIO DE IDENTIFICACIÓN", "OBSERVATIONS".
 - EC-MEXICO: the heading has no tax ID; take it from the LEGAL INFORMATION row whose label is the ID type ("CJ | 3-101-191433" → type CJ, number 3-101-191433; "NIT | 900013102-4"; "CUIT | 30-…"; "RUC | …"). "Networks" are social networks: ignore. The "Address" cell may end with ZIP, city, province and country ("…, Piedades, C.P. 10905 Santa Ana, San José"): split them into the address, `codigoPostal` and `ciudadEstadoProvincia`.
 - EC-MEXICO SCORE (end of the report): the risk sentence in parentheses ("(Low Risk): Company with a stable activity…") is the subject's rating for `idCalificacion`, and the payment sentence ("Prompt payments: Suppliers consider the company as a good client…") is its payment record for `idRecordPagos`.
 - `observacionesIdentificacion` takes the whole remarks section, including sentences such as "This report was requested with company name: NOVANDI S D RI DE CV, and address: … Please note that the correct data is shown above." (here the requested data is the content of the remark).
-- Kreller heading: "COUNTRY: Peru" (`pais`), the company name line, then the address line, the city line ("Lima 1 – Peru"), "Phone:", "Fax:", the e-mail and the website; "Trade name: SUPER OPTICAS" inside "Activities" is `nombreComercial`.
-- Credit Export heading: "Confidential report – <country>", "TRACKING No." (report reference: ignore), then the "IDENTIFICATION OF THE COMPANY" table.
+- Kreller heading: "COUNTRY: Peru" (`pais`), the company name line, then the address line, the city line ("Lima 1 – Peru"; in "CP. (15063), Lima" or "CEP 47.970-000, Riachao Das Neves, Bahia" the code goes to `codigoPostal` and the rest to `ciudadEstadoProvincia`), "Phone:", "Fax:", the e-mail and the website; "Trade name: SUPER OPTICAS" inside "Activities" is `nombreComercial`.
+- Credit Export heading: "Confidential report – <country>", "TRACKING No." (`numeroReferencia`), then the "IDENTIFICATION OF THE COMPANY" table.
 
 ## Strict Rules
 

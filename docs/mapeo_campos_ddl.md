@@ -21,9 +21,13 @@ Leyenda: ✅ directo · 🔁 necesita conversión · ⚠️ por confirmar · ❌
 | numeroTelefono / numeroFax / correoElectronico | Telefono / Fax / Email | ✅ |
 | paginaWeb | PaginaWeb varchar(512) | ✅ |
 | estadoActual (int, lista 7) | IdEstadoManual | ⚠️ confirmar que es la misma lista |
-| datosAdicionales | ObservacionesIdentificacion | ✅ |
-| operacionesCambio | — | ❌ sin columna y sin definición en el prompt |
-| — | CodigoPostal, IdClasificacion (lista 83), IdExperienciaPago (lista 84) | ➕ no se piden en secciones.json |
+| observacionesIdentificacion | ObservacionesIdentificacion | ✅ (antes se pedía como `datosAdicionales`, sin definición en el prompt) |
+| codigoPostal | CodigoPostal (también en COMPANIA nueva) | ✅ |
+| idCalificacion (int, lista 83) | IdClasificacion | ✅ |
+| idRecordPagos (int, lista 84) | IdExperienciaPago | ✅ |
+| numeroReferencia ("Reference", "TRACKING No.") | PEDIDO.NumReferencia varchar(32) | ✅ única columna de referencia |
+| numeroInforme ("INF." de EC México) | PEDIDO.Codigo | ⚠️ por confirmar; sin INF., código MIG-… |
+| fechaInforme (AAAA-MM-DD) | Turquía: PEDIDO.FchCre e INFORME.FchCre · Kreller: PEDIDO.FchDesde/FchHasta e INFORME.FchCre | ✅ en los demás modelos no se usa |
 
 ### legales
 | Campo extraído | Columna | Estado |
@@ -47,7 +51,8 @@ Leyenda: ✅ directo · 🔁 necesita conversión · ⚠️ por confirmar · ❌
 | operacionesCambioDivisas | — | ❌ duplica monedaTipoCambio |
 | tipoEmpresa (int, lista 44) | IdTipoEmpresa | ✅ |
 | ultimaAmpliacion | FechaUltimoIncremento | ✅ |
-| — | IdTipoIncremento | ➕ |
+| tipoIncremento (texto en inglés del maestro 5) | IdTipoIncremento | 🔁 |
+| domicilioFiscal | INFORME_CAMPOS_EXTRA.DomicilioFiscal | ✅ |
 | companiasRelacionadas | INFORME_COMPANIA_RELACIONADA | ver abajo |
 
 ### ramoOperaciones
@@ -161,7 +166,7 @@ Los nombres de cuentas coinciden 1:1 con las columnas.
 - Informes sin estados financieros → `balances: []`; periodos sin montos o en 0 se descartan.
 
 ### Tablas que no se alimentan de la extracción
-INFORME_PEDIDO, INFORME_ENVIO, INFORME_OBSERVACION (flujo de la app). INFORME_ARCHIVO puede guardar el .doc/.docx original (IdTipoArchivo NOT NULL). INFORME_CAMPOS_EXTRA (línea recomendada/máxima, Terminos, DomicilioFiscal, ContactoInformacion, HorasOficina) no se extrae hoy.
+INFORME_PEDIDO, INFORME_ENVIO, INFORME_OBSERVACION (flujo de la app). INFORME_ARCHIVO puede guardar el .doc/.docx original (IdTipoArchivo NOT NULL). INFORME_CAMPOS_EXTRA solo recibe DomicilioFiscal (línea recomendada/máxima, Terminos, ContactoInformacion y HorasOficina no se extraen hoy).
 
 ## Tablas que se crean o buscan antes del informe
 
@@ -198,8 +203,9 @@ Nombre NOT NULL ← nombre · IdPais ← pais 🔁 · Telefono varchar(128) ← 
 | IdIdioma NOT NULL | ⚠️ idioma del informe |
 | IdClaseInforme NOT NULL | ✅ siempre 1 |
 | IdEstado NOT NULL | ⚠️ estado "terminado/entregado" |
-| NumReferencia varchar(32) | ➕ la referencia del cliente suele venir en el informe; no se extrae |
-| FchDesde / FchHasta / FchCre | ⚠️ fecha del informe (mes de la carpeta o fecha del documento) |
+| NumReferencia varchar(32) | ✅ numeroReferencia |
+| FchDesde / FchHasta | ✅ Kreller: fechaInforme; los demás, NULL |
+| FchCre | ✅ Turquía: fechaInforme; los demás, fecha de carga |
 | EsComplemento | 0 |
 | UsuCre / FchCre NOT NULL | usuario de migración |
 
