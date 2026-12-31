@@ -60,6 +60,7 @@
     "actividadPrincipal",
     "categoriaCiiu",
     "claseCiiu",
+    "codigoNace",
     "clientes",
     "comentariosOperaciones",
     "competidores",
@@ -83,11 +84,13 @@
     "imagenTipo",
     "importaciones",
     "locales",
+    "horasOficina",
     "numeroEmpleados",
     "numeroEmpleadosDetalle",
     "sector",
     "territorioVentasDetalle",
-    "territorioVentasPorcentaje",
+    "ventasNacionalesPorcentaje",
+    "ventasNacionalesDetalle",
     "ventasContadoDetalle",
     "ventasContadoPorcentaje",
     "ventasCreditoDetalle",
@@ -100,7 +103,8 @@
     "contenido",
     "comentariosFinancieros",
     "activosFijos",
-    "seguros"
+    "seguros",
+    "contacto"
   ],
   "bancosProveedores": [
     "comentariosProveedores",
@@ -143,7 +147,12 @@
   ],
   "datosGenerales": [
     "informacionGeneral",
-    "opinionCredito"
+    "opinionCredito",
+    "lineaCreditoRecomendada",
+    "monedaLineaCreditoRecomendada",
+    "lineaCreditoMaxima",
+    "monedaLineaCreditoMaxima",
+    "terminos"
   ],
   "directorioEjecutivo": [
     "ejecutivo",

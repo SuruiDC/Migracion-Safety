@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import difflib
 import hashlib
 import json
 from decimal import ROUND_DOWN, Decimal
 import re
 import sys
 import unicodedata
+import zipfile
 from pathlib import Path
 
 CARPETA = Path(__file__).parent
@@ -43,7 +45,8 @@ LARGOS = {
     "INFORME.IdNotaria": 255, "INFORME.IdNotario": 255, "INFORME.IdRegistro": 255, "INFORME.IdPlazo": 50,
     "INFORME.FechaUltimoIncremento": 255, "INFORME.ComentarioCapitalInicial": 255,
     "INFORME.ComentarioPatrimonioNeto": 255, "INFORME.TipoAcciones": 255, "INFORME.Actividad": 255,
-    "INFORME.UrlDocumento": 500, "INFORME.CodigoPostal": 50, "INFORME_CAMPOS_EXTRA.DomicilioFiscal": 512,
+    "INFORME.UrlDocumento": 500, "INFORME.CodigoPostal": 50, "INFORME.CodigoNace": 10, "INFORME_CAMPOS_EXTRA.DomicilioFiscal": 512,
+    "INFORME_CAMPOS_EXTRA.Terminos": 512, "INFORME_CAMPOS_EXTRA.ContactoInformacion": 512, "INFORME_CAMPOS_EXTRA.HorasOficina": 512,
     "COMPANIA.NombreCompleto": 255, "COMPANIA.NumeroDocumento": 255, "COMPANIA.Telefono": 128,
     "COMPANIA.Direccion": 255, "COMPANIA.CiudadProvinciaEstado": 255, "COMPANIA.CodigoPostal": 32,
     "COMPANIA.NombreComercial": 255, "BANCO.Nombre": 255, "BANCO.Telefono": 128,
@@ -83,6 +86,14 @@ class Maestros:
                     return x["num1"]
         return None
 
+    # nombres que no están tal cual en el maestro 2 (ni en español ni en inglés)
+    PAISES_ALIAS = {"turkey": "TR", "usa": "US", "u.s.a.": "US", "eeuu": "US", "ee.uu.": "US", "uk": "GB", "england": "GB", "holland": "NL", "holanda": "NL"}
+
+    def pais(self, texto):
+        """Id del maestro 2 por nombre en español, código ISO o nombre en inglés ("Bangladesh" -> Bangladés)."""
+        alias = self.PAISES_ALIAS.get(str(texto or "").strip().lower())
+        return self.por_texto(2, alias or texto, ("string1", "string2", "string4"))
+
     def ciiu(self, maestro: int, dato):
         """CIIU por código, solo si la descripción del maestro comparte palabras con la extraída:
         los informes suelen traer CIIU Rev.3 y el maestro es Rev.4 (mismo código, otra actividad)."""
@@ -97,6 +108,33 @@ class Maestros:
                     return x["num1"], None
                 return None, f"CIIU {dato['codigo']} ({dato.get('descripcion')}) no coincide con el maestro ({x['string1']}): probable CIIU Rev.3"
         return None, f"CIIU {dato['codigo']} no existe en el maestro {maestro}"
+
+
+    def clase_ciiu(self, dato, categoria):
+        """Clase CIIU (maestro 57): por código como ciiu(); si el informe no trae el número o no coincide, por el texto
+        tal como está en el documento, solo entre las clases de la categoría del informe (sus 2 primeras cifras)."""
+        ident, aviso = self.ciiu(57, dato)
+        if not isinstance(dato, dict):
+            return ident, aviso
+        original, traducido = normalizar(dato.get("textoOriginal")), normalizar(dato.get("descripcion"))
+        if ident is not None:  # hay códigos repetidos con textos distintos (4711, 5229, 6202, 7911, 7912): el del documento
+            codigo = str(dato["codigo"]).lstrip("0")
+            mismos = [x for x in self.t.get(57, []) if str(x.get("string2") or "").lstrip("0") == codigo]
+            return next((x["num1"] for x in mismos if original and original in (normalizar(x.get("string4")), normalizar(x.get("string1")))), ident), None
+        cat = categoria.get("codigo") if isinstance(categoria, dict) else None
+        if cat is not None and (original or traducido):
+            puntos = []
+            for x in self.t.get(57, []):
+                if str(x.get("string2") or "").zfill(4)[:2] == str(cat).zfill(2):
+                    pares = ((original, x.get("string4")), (original, x.get("string1")), (traducido, x.get("string1")))
+                    puntos.append((max(difflib.SequenceMatcher(None, a, normalizar(b)).ratio() if a and b else 0 for a, b in pares), x))
+            puntos.sort(key=lambda p: -p[0])
+            if puntos and puntos[0][0] >= 0.9 and (
+                    len(puntos) == 1 or puntos[0][0] > puntos[1][0] or puntos[0][0] == 1):  # texto idéntico repetido: el primero
+                return puntos[0][1]["num1"], None
+        if dato.get("codigo") is None and (original or traducido):
+            aviso = f"Clase CIIU sin código {dato.get('textoOriginal') or dato.get('descripcion')!r}: no se encontró en la categoría {cat}, queda vacía"
+        return None, aviso
 
 
 class Script:
@@ -176,7 +214,7 @@ def buscar_o_crear_directivo(sc: Script, var: str, e: dict, j: int, m: Maestros)
     país; si no existe, crea la persona/empresa con sus datos."""
     persona = e.get("datosPersona") or {}
     nombre = e.get("nombreCompleto") or e.get("ejecutivo")
-    id_pais = m.por_texto(2, e.get("pais") or persona.get("pais"))
+    id_pais = m.pais(e.get("pais") or persona.get("pais"))
     docs = [re.sub(r"[^0-9A-Za-z]", "", str(d)) for d in (persona.get("numeroDocumento"), persona.get("numeroIdFiscal")) if d]
     profesion = persona.get("profesion")
     id_profesion = m.por_texto(56, profesion, ("string1",))
@@ -208,7 +246,7 @@ def buscar_o_crear_directivo(sc: Script, var: str, e: dict, j: int, m: Maestros)
         "NumeroDocumento": persona.get("numeroDocumento"),
         "TaxIdType": id_valido(persona.get("idTipoIdFiscal"), m.ids(25), f"directorio[{j}].idTipoIdFiscal", sc),
         "TaxNum": persona.get("numeroIdFiscal"),
-        "IdNacionalidad": m.por_texto(2, persona.get("nacionalidad")),
+        "IdNacionalidad": m.pais(persona.get("nacionalidad")),
         "FechaNacimiento": fecha,
         "IdEstadoCivil": id_valido(persona.get("idEstadoCivil"), m.ids(55), f"directorio[{j}].idEstadoCivil", sc),
         "IdProfesion": id_profesion, "Referencias": referencias, "Cargos": e.get("cargo"),
@@ -340,6 +378,29 @@ def _fecha_valida(v):
         return datetime.date.fromisoformat(v.strip()).isoformat()
     except ValueError:
         return None
+
+
+def fecha_archivo(origen: str):
+    """Fecha del último guardado en los metadatos del informe (docx/xlsx: docProps/core.xml; doc/xls: OLE), o None.
+    No la de creación: hay informes hechos sobre un archivo de meses antes.
+    No se usa la fecha del sistema de archivos: cambia al copiar el archivo."""
+    ruta = CARPETA / origen
+    try:
+        if not ruta.is_file():
+            return None
+        import olefile
+        if olefile.isOleFile(str(ruta)):  # antes que zip: un .doc puede llevar un zip incrustado
+            with olefile.OleFileIO(str(ruta)) as ole:
+                guardado = ole.get_metadata().last_saved_time
+            return guardado.date().isoformat() if guardado and guardado.year > 1990 else None
+        if zipfile.is_zipfile(ruta):
+            with zipfile.ZipFile(ruta) as z:
+                xml = z.read("docProps/core.xml").decode("utf-8", "replace")
+            hallado = re.search(r"<dcterms:modified[^>]*>(\d{4}-\d{2}-\d{2})", xml)
+            return _fecha_valida(hallado.group(1)) if hallado else None
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        pass
+    return None
 
 
 # ---- ratios: fórmulas de SP_Informe_Balance_{Desagregado,Totalizado,Turquia}_Calcular (Banco y Seguro no tienen).
@@ -477,15 +538,18 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         plantilla = 1
         sc.avisos.append(f"Carpeta {origen.replace(chr(92), '/').split('/')[0]!r} no corresponde a ningún modelo "
                          f"({', '.join(PLANTILLAS)}): se usa Modelo Safety (1)")
-    pais_informe = m.por_texto(2, ide.get("pais"))
+    pais_informe = m.pais(ide.get("pais"))
     if ide.get("pais") and pais_informe is None:
         sc.avisos.append(f"País {ide.get('pais')!r} no está en el maestro 2")
 
     tax_id_type = m.por_texto(25, ide.get("tipoIdentificacionFiscal"))
     if ide.get("tipoIdentificacionFiscal") and tax_id_type is None:
         sc.avisos.append(f"Tipo de ID fiscal {ide.get('tipoIdentificacionFiscal')!r} no está en el maestro 25")
+    # "51.30." -> "51.30"; un texto sin cifras ("Not Specified") no es un código
+    codigo_nace = str(ramo.get("codigoNace") or "").strip(" .")
+    codigo_nace = codigo_nace if re.search(r"\d", codigo_nace) else None
     cat, aviso_cat = m.ciiu(48, ramo.get("categoriaCiiu"))
-    clase, aviso_clase = m.ciiu(57, ramo.get("claseCiiu"))
+    clase, aviso_clase = m.clase_ciiu(ramo.get("claseCiiu"), ramo.get("categoriaCiiu"))
     sc.avisos += [a for a in (aviso_cat, aviso_clase) if a]
     def credito(clave):
         """{creditoDetalle, creditoTiempo} -> (texto "a términos de 30 días", Id del maestro 59 o None)."""
@@ -500,12 +564,14 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
     texto_cc_nac, tiempo_cc_nac = credito("comprasCreditoNacionalesDetalle")
     texto_cc_int, tiempo_cc_int = credito("comprasCreditoInternacionalesDetalle")
 
-    # Fecha del documento en lugar de la de carga. Turquía ("Date of Request") y EC México (debajo de
-    # REFERENCE): PEDIDO.FchCre e INFORME.FchCre; Turquía, además, PEDIDO.FchDesde/FchHasta.
-    # Kreller ("DATE"): PEDIDO.FchDesde/FchHasta e INFORME.FchCre. Los demás modelos siguen con la fecha de carga.
+    # Fecha del documento en lugar de la de carga. Los SP de plantilla imprimen PEDIDO.FchCre: Turquía ("Date of
+    # Request"), EC México (debajo de REFERENCE) y Kreller ("DATE") la llevan ahí y en INFORME.FchCre; Turquía y
+    # Kreller, además, en PEDIDO.FchDesde/FchHasta. Sin fecha en el documento, la de los metadatos del archivo. Los demás modelos siguen con la fecha de carga.
     fecha_informe = _fecha_valida(ide.get("fechaInforme"))
     if fecha_informe is None and plantilla in (PLANTILLA_EC_MEXICO, PLANTILLA_KRELLER, PLANTILLA_TURQUIA):
-        sc.avisos.append(f"fechaInforme {ide.get('fechaInforme')!r}: sin fecha del documento, queda la fecha de carga")
+        fecha_informe = fecha_archivo(origen)
+        sc.avisos.append(f"fechaInforme {ide.get('fechaInforme')!r}: sin fecha del documento, queda "
+                         + (f"la del último guardado del archivo ({fecha_informe})" if fecha_informe else "la fecha de carga"))
     if ide and "observacionesIdentificacion" not in ide:
         sc.avisos.append("JSON extraído con los campos anteriores: faltan observaciones, referencia, fecha, calificación, "
                          "récord de pagos y código postal (volver a extraer con --rehacer)")
@@ -599,7 +665,7 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         "FchDesde": fecha_informe if plantilla in (PLANTILLA_KRELLER, PLANTILLA_TURQUIA) else None,
         "FchHasta": fecha_informe if plantilla in (PLANTILLA_KRELLER, PLANTILLA_TURQUIA) else None,
         "Comentario": f"Migración de informe histórico ({origen})", "EsComplemento": 0,
-        "UsuCre": "@usuario", "FchCre": (fecha_informe if plantilla in (PLANTILLA_EC_MEXICO, PLANTILLA_TURQUIA) else None) or "@ahora",
+        "UsuCre": "@usuario", "FchCre": (fecha_informe if plantilla in (PLANTILLA_EC_MEXICO, PLANTILLA_KRELLER, PLANTILLA_TURQUIA) else None) or "@ahora",
         "SoftDelete": 0,
     }, "Pedido de migración (uno por informe)")
     sc.add("SET @IdPedido := LAST_INSERT_ID();")
@@ -638,10 +704,11 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
         "Antecedentes": leg.get("antecedentes"), "AspectosLegales": leg.get("aspectosLegales"),
         "ComentariosAspectoLegal": leg.get("comentariosEmpresasRelacionadas"),
         "IdSector": id_valido(ramo.get("sector"), m.ids(47), "sector", sc), "Actividad": ramo.get("actividad"),
-        "IdIsicCategoria": cat, "IdIsicClase": clase, "ActividadPrincipal": ramo.get("actividadPrincipal"),
+        "IdIsicCategoria": cat, "IdIsicClase": clase, "CodigoNace": codigo_nace, "ActividadPrincipal": ramo.get("actividadPrincipal"),
         "VentasContado": ramo.get("ventasContadoPorcentaje"), "VentasContadoText": ramo.get("ventasContadoDetalle"),
         "VentasCredito": ramo.get("ventasCreditoPorcentaje"), "VentasCreditoText": texto_credito,
         "IdVentasCreditoTiempo": tiempo_venta, "TerritorioVentasText": ramo.get("territorioVentasDetalle"),
+        "VentasNacionales": ramo.get("ventasNacionalesPorcentaje"), "VentasNacionalesText": ramo.get("ventasNacionalesDetalle"),
         "VentasInternacionales": ramo.get("ventasExtranjeroPorcentaje"),
         "VentasInternacionalesText": ramo.get("ventasExtranjeroDetalle"),
         "NumeroEmpleados": ramo.get("numeroEmpleados"), "NumeroEmpleadosText": ramo.get("numeroEmpleadosDetalle"),
@@ -678,10 +745,17 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
                                  "FchCre": "@ahora", "SoftDelete": 0})
     sc.add()
 
-    # ---- campos extra: hoy solo el domicilio fiscal
-    if leg.get("domicilioFiscal"):
-        sc.insert("INFORME_CAMPOS_EXTRA", {"IdInforme": "@IdInforme", "DomicilioFiscal": leg.get("domicilioFiscal"),
-                                           "UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0}, "Domicilio fiscal")
+    # ---- campos extra (una fila por informe, solo si hay algún dato)
+    extra = {
+        "IdMonedaLineaRecomendada": id_valido(dg.get("monedaLineaCreditoRecomendada"), m.ids(12), "monedaLineaCreditoRecomendada", sc),
+        "MontoLineaRecomendada": dg.get("lineaCreditoRecomendada"),
+        "IdMonedaLineaMaxima": id_valido(dg.get("monedaLineaCreditoMaxima"), m.ids(12), "monedaLineaCreditoMaxima", sc),
+        "MontoLineaMaxima": dg.get("lineaCreditoMaxima"), "Terminos": dg.get("terminos"),
+        "DomicilioFiscal": leg.get("domicilioFiscal"), "ContactoInformacion": fin.get("contacto"),
+        "HorasOficina": ramo.get("horasOficina")}
+    if any(v not in (None, "") for v in extra.values()):
+        sc.insert("INFORME_CAMPOS_EXTRA", {"IdInforme": "@IdInforme", **extra, "UsuCre": "@usuario", "FchCre": "@ahora",
+                                           "SoftDelete": 0}, "Campos extra: línea de crédito, términos, domicilio fiscal, contacto y horario")
         sc.add()
 
     # ---- locales: uno por cada local del informe (los JSON anteriores traían un solo local suelto)
@@ -720,7 +794,7 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
                                                    "UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0})
     for j, c in enumerate(rel.get("nuevas") or []):
         buscar_o_crear_compania(sc, f"@IdRel{j}", {
-            "nombre": c.get("empresa"), "numeroDocumento": c.get("idFiscal"), "idPais": m.por_texto(2, c.get("pais")),
+            "nombre": c.get("empresa"), "numeroDocumento": c.get("idFiscal"), "idPais": m.pais(c.get("pais")),
             "idTipoPersona": c.get("tipoPersona"), "idTipoDocumento": c.get("IdTipoDocumento"), "telefono": c.get("telefono")}, m)
         sc.insert("INFORME_COMPANIA_RELACIONADA", {"IdInforme": "@IdInforme", "IdCompania": f"@IdRel{j}",
                                                    "UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0})
@@ -728,7 +802,9 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
 
     # ---- proveedores
     for j, p in enumerate(bp.get("proveedores") or []):
-        id_pais = m.por_texto(2, p.get("pais"))
+        id_pais = m.pais(p.get("pais"))
+        if p.get("pais") and id_pais is None:
+            sc.avisos.append(f"proveedor {p.get('nombre')}: país {p.get('pais')!r} no está en el maestro 2")
         tipo = id_valido(p.get("tipoProveedor"), {1, 2}, f"proveedor {p.get('nombre')}.tipoProveedor", sc)
         if tipo is None:  # IdTipoProveedor es NOT NULL: se deduce del país
             tipo = 1 if id_pais and id_pais == pais_informe else 2
@@ -757,24 +833,25 @@ def generar(d: dict, origen: str, m: Maestros) -> Script:
 
     # ---- bancos
     for j, b in enumerate(bp.get("bancos") or []):
-        if b.get("idBanco"):
-            id_banco = int(b["idBanco"])
-        else:
-            id_pais = m.por_texto(2, b.get("pais"))
-            sc.add(f"-- Banco: {b.get('nombre')}")
-            bloquear(sc, f"banco:{b.get('nombre')}|{id_pais or ''}")
-            sc.add(f"SET @IdBanco{j} := NULL;")
-            sc.add(f"SELECT IdBanco INTO @IdBanco{j} FROM BANCO WHERE IFNULL(SoftDelete,0) = 0"
-                   f" AND Nombre = {sc.lit(b.get('nombre'), 'BANCO.Nombre')}"
-                   f"{f' AND IdPais = {id_pais}' if id_pais else ''} ORDER BY IdBanco LIMIT 1;")
-            columnas = {"IdPais": id_pais, "Nombre": b.get("nombre"), "Telefono": b.get("numerosTelefono"),
-                        "UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0}
-            columnas = {k: v for k, v in columnas.items() if v is not None}
-            sc.add(f"INSERT INTO BANCO ({', '.join(columnas)}) SELECT "
-                   f"{', '.join(sc.lit(v, f'BANCO.{k}') for k, v in columnas.items())} FROM DUAL WHERE @IdBanco{j} IS NULL;")
-            sc.add(f"SET @IdBanco{j} := CAST(IFNULL(@IdBanco{j}, LAST_INSERT_ID()) AS UNSIGNED);")
-            id_banco = f"@IdBanco{j}"
-        sc.insert("INFORME_BANCO", {"IdInforme": "@IdInforme", "IdBanco": id_banco, "NumeroCuenta": b.get("numeroCuenta"),
+        if not b.get("nombre"):  # JSON anterior: solo traía el idBanco del backend, que es de otra base
+            sc.avisos.append(f"bancos[{j}]: idBanco {b.get('idBanco')} sin nombre, no se inserta (volver a extraer con --rehacer)")
+            continue
+        id_pais = m.pais(b.get("pais"))
+        limpio = "".join(c for c in str(b["nombre"]) if not c.isspace() and not unicodedata.category(c).startswith("P"))
+        sc.add(f"-- Banco: {' '.join(str(b['nombre']).split())}")
+        bloquear(sc, f"banco:{limpio.lower()}|{id_pais or ''}")
+        sc.add(f"SET @IdBanco{j} := NULL;")
+        # sin espacios ni puntuación ("S.A." = "SA"); mayúsculas y tildes ya las iguala la collation
+        sc.add(f"SELECT IdBanco INTO @IdBanco{j} FROM BANCO WHERE IFNULL(SoftDelete,0) = 0"
+               f" AND REGEXP_REPLACE(Nombre, '[[:punct:][:space:]]', '') = {sc.lit(limpio)}"
+               f"{f' AND (IdPais = {id_pais} OR IdPais IS NULL)' if id_pais else ''} ORDER BY IdPais IS NULL, IdBanco LIMIT 1;")
+        columnas = {"IdPais": id_pais, "Nombre": b.get("nombre"), "Telefono": b.get("numerosTelefono"),
+                    "UsuCre": "@usuario", "FchCre": "@ahora", "SoftDelete": 0}
+        columnas = {k: v for k, v in columnas.items() if v is not None}
+        sc.add(f"INSERT INTO BANCO ({', '.join(columnas)}) SELECT "
+               f"{', '.join(sc.lit(v, f'BANCO.{k}') for k, v in columnas.items())} FROM DUAL WHERE @IdBanco{j} IS NULL;")
+        sc.add(f"SET @IdBanco{j} := CAST(IFNULL(@IdBanco{j}, LAST_INSERT_ID()) AS UNSIGNED);")
+        sc.insert("INFORME_BANCO", {"IdInforme": "@IdInforme", "IdBanco": f"@IdBanco{j}", "NumeroCuenta": b.get("numeroCuenta"),
                                     "Sectorista": b.get("sectoristaJefeCuenta"), "UsuCre": "@usuario", "FchCre": "@ahora",
                                     "SoftDelete": 0})
     sc.add()

@@ -39,6 +39,7 @@ The document is a commercial credit report. Reports come in different formats an
 ### informacionGeneral  (string | null)
 General overview of the subject that is not the credit opinion: years in the market, reputation, size, broad description of the business.
 Where: "GENERAL INFORMATION", "INFORMACIÓN GENERAL", introductory summary paragraphs. Do not repeat the credit opinion.
+Never compose this text yourself by gathering data from other sections. EC-MEXICO reports have no such section ("Company Description" belongs to the legal background): return null for them.
 Translate to Spanish and keep every fact (names, numbers, dates, amounts, IDs); do not summarise details away. Join separate items or paragraphs with " | ". If the report has this section but it only says that nothing was found or that the data is not available, return that sentence translated to Spanish (it is the content of the section). Return null only when the document has no such section or mention.
 
 ### opinionCredito  (string | null)
@@ -76,6 +77,7 @@ null when the row is "---" or no terms are stated.
 - `lineaCreditoMaxima` / `monedaLineaCreditoMaxima`: "Maximum Credit Line | US$900,000.00"; "eligible for a maximum credit amount of US$60,000.00".
 - `terminos`: "Terms | 30 days" → "30 días"; "Terms | ---" → null.
 - `informacionGeneral`: general summary of the subject that is not the credit opinion (e.g. Kreller "Summary" text before the credit opinion).
+- `informacionGeneral` in EC-MEXICO (the report has "EC-MEXICO SCORE" and "FULFILLMENT AND ASSESSMENT"): always null, even though the report has a "Company Description".
 - EC-MEXICO: "FULFILLMENT AND ASSESSMENT" is the credit opinion; the "EC-MEXICO SCORE" table gives "Recommended Credit Line", "Maximum Credit Line" and "Terms" (their own keys) and the sentence "The company is suitable for a credit line …" (add it to `opinionCredito`). The "Contact" row after it belongs to the financial information, not here.
 - Kreller "Summary": the "CREDIT OPINION:" paragraph is `opinionCredito`; "suitable for a credit recommendation of US$10,000.00" also gives `lineaCreditoRecomendada`. The balance sentence after it is financial information, not opinion.
 

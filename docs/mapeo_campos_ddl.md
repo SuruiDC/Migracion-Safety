@@ -27,7 +27,7 @@ Leyenda: ✅ directo · 🔁 necesita conversión · ⚠️ por confirmar · ❌
 | idRecordPagos (int, lista 84) | IdExperienciaPago | ✅ |
 | numeroReferencia ("Reference", "TRACKING No.") | PEDIDO.Codigo (lo que la aplicación muestra como REFERENCE; sin referencia, MIG-…) y PEDIDO.NumReferencia varchar(32) | ✅ "INF." es el IdInforme de la base: no se extrae |
 | tipoReporte / analista / traductor (Turquía) | — | ⚠️ quedan en el JSON; falta definir tabla (¿ASIGNACION?) |
-| fechaInforme (AAAA-MM-DD) | Turquía y EC México: PEDIDO.FchCre e INFORME.FchCre · Kreller: PEDIDO.FchDesde/FchHasta e INFORME.FchCre | ✅ en los demás modelos no se usa |
+| fechaInforme (AAAA-MM-DD) | Turquía, EC México y Kreller: PEDIDO.FchCre (la que imprime el SP) e INFORME.FchCre · Turquía y Kreller, además, PEDIDO.FchDesde/FchHasta · sin fecha en el documento: la del último guardado según los metadatos del archivo | ✅ en los demás modelos no se usa |
 
 ### legales
 | Campo extraído | Columna | Estado |
@@ -70,7 +70,6 @@ Leyenda: ✅ directo · 🔁 necesita conversión · ⚠️ por confirmar · ❌
 | ventasCreditoSeleccion | — | ❌ sin definición en el prompt |
 | ventasExtranjeroPorcentaje / Detalle | VentasInternacionales / VentasInternacionalesText | ✅ |
 | territorioVentasDetalle | TerritorioVentasText | ✅ |
-| territorioVentasPorcentaje | — (¿VentasNacionales?) | ⚠️ sin definición en el prompt |
 | comprasNacionalesPorcentaje / Detalle(s) | ComprasNacionales decimal(5,2) / ComprasNacionalesText | ✅ (Detalle y Detalles duplicados) |
 | comprasExtranjeroPorcentaje / Detalle(s) | ComprasInternacionales / ComprasInternacionalesText | ✅ (ídem) |
 | numeroEmpleados / Detalle | NumeroEmpleados / NumeroEmpleadosText | ✅ |
@@ -80,10 +79,12 @@ Leyenda: ✅ directo · 🔁 necesita conversión · ⚠️ por confirmar · ❌
 | clientes / competidores | Clientes / Competidores | ✅ |
 | comprasContado{Nacionales,Internacionales}{Porcentaje,Detalle} | ComprasContado{Nacionales,Internacionales}(+Text) | ✅ |
 | comprasCredito{Nacionales,Internacionales}Porcentaje / Detalle {creditoDetalle, creditoTiempo} | ComprasCredito…(+Text) + IdComprasCredito…Tiempo (maestro 59) | ✅ |
-| — | CodigoNace, VentasNacionales(+Text) | ➕ el prompt los define pero secciones.json no los pide |
+| codigoNace | CodigoNace varchar(10) | ✅ lo imprimen Credit Export y EC México |
+| ventasNacionalesPorcentaje / ventasNacionalesDetalle | VentasNacionales(+Text) | ✅ |
+| horasOficina | INFORME_CAMPOS_EXTRA.HorasOficina | ✅ |
 
 ### informacionFinanciera
-| contenido → ContenidoInformacionFinanciera ✅ · comentariosFinancieros → ComentarioInformacionFinanciera ✅ · activosFijos → ActivosFijos ✅ · seguros → Seguros ✅ |
+| contenido → ContenidoInformacionFinanciera ✅ · comentariosFinancieros → ComentarioInformacionFinanciera ✅ · activosFijos → ActivosFijos ✅ · seguros → Seguros ✅ · contacto → INFORME_CAMPOS_EXTRA.ContactoInformacion ✅ |
 |---|
 
 ### bancosProveedores (parte de cabecera)
@@ -91,7 +92,7 @@ Leyenda: ✅ directo · 🔁 necesita conversión · ⚠️ por confirmar · ❌
 |---|
 
 ### datosGenerales
-| informacionGeneral → InformacionGeneral ✅ · opinionCredito → OpinionCredito ✅ |
+| informacionGeneral → InformacionGeneral ✅ · opinionCredito → OpinionCredito ✅ · lineaCreditoRecomendada/Maxima + moneda → INFORME_CAMPOS_EXTRA.MontoLinea…/IdMonedaLinea… ✅ · terminos → INFORME_CAMPOS_EXTRA.Terminos ✅ |
 |---|
 
 ### Columnas obligatorias que no vienen del informe
@@ -125,7 +126,7 @@ Leyenda: ✅ directo · 🔁 necesita conversión · ⚠️ por confirmar · ❌
 | referenciaComercial (bool) | EsTieneReferenciaComercial tinyint | 🔁 bool → 1/0 |
 
 ### INFORME_BANCO ← bancosProveedores.bancos[]
-| idBanco → IdBanco NOT NULL ✅ si hubo coincidencia; si no (`nombre`, `pais`) ⚠️ hay que crear el BANCO (ver abajo) · numeroCuenta → NumeroCuenta ✅ · sectoristaJefeCuenta → Sectorista ✅ · numerosTelefono ❌ sin columna · `sector` (en secciones.json) ❌ sin columna |
+| nombre + pais → IdBanco NOT NULL ✅ se busca en BANCO de la base de carga (sin puntuación ni espacios) y, si no existe, se crea (ver abajo); ya no se usa el idBanco del backend, que puede ser de otra base · numeroCuenta → NumeroCuenta ✅ · sectoristaJefeCuenta → Sectorista ✅ · numerosTelefono ⚠️ solo se guarda al crear el BANCO; si ya existe, el informe muestra BANCO.Telefono · `sector` (en secciones.json) ❌ sin columna |
 |---|
 
 ### INFORME_COMPANIA_RELACIONADA ← legales.companiasRelacionadas
@@ -166,7 +167,7 @@ Los nombres de cuentas coinciden 1:1 con las columnas.
 - Informes sin estados financieros → `balances: []`; periodos sin montos o en 0 se descartan.
 
 ### Tablas que no se alimentan de la extracción
-INFORME_PEDIDO, INFORME_ENVIO, INFORME_OBSERVACION (flujo de la app). INFORME_ARCHIVO puede guardar el .doc/.docx original (IdTipoArchivo NOT NULL). INFORME_CAMPOS_EXTRA solo recibe DomicilioFiscal (línea recomendada/máxima, Terminos, ContactoInformacion y HorasOficina no se extraen hoy).
+INFORME_PEDIDO, INFORME_ENVIO, INFORME_OBSERVACION (flujo de la app). INFORME_ARCHIVO puede guardar el .doc/.docx original (IdTipoArchivo NOT NULL). INFORME_CAMPOS_EXTRA sí se llena: línea recomendada/máxima, Terminos, DomicilioFiscal, ContactoInformacion y HorasOficina.
 
 ## Tablas que se crean o buscan antes del informe
 
@@ -205,7 +206,7 @@ Nombre NOT NULL ← nombre · IdPais ← pais 🔁 · Telefono varchar(128) ← 
 | IdEstado NOT NULL | ⚠️ estado "terminado/entregado" |
 | NumReferencia varchar(32) | ✅ numeroReferencia |
 | FchDesde / FchHasta | ✅ Kreller y Turquía: fechaInforme; los demás, NULL |
-| FchCre | ✅ Turquía y EC México: fechaInforme; los demás, fecha de carga |
+| FchCre | ✅ Turquía, EC México y Kreller: fechaInforme; los demás, fecha de carga |
 | EsComplemento | 0 |
 | UsuCre / FchCre NOT NULL | usuario de migración |
 

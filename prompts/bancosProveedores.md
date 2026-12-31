@@ -55,7 +55,7 @@ Example output:
 
 ### comentariosProveedores  (string | null)
 General comments about the subject's suppliers and its payment behaviour with them: suppliers that declined to give references, purchases in cash, complaints or absence of complaints, collections, and any note of that section that is not the data of a specific supplier. Do NOT repeat here the per-supplier paragraphs: their data goes to the supplier items. Keep only general notes (e.g. "Otros proveedores declinaron brindar información por confidencialidad").
-Where: "COMMENTS OF SUPPLIERS", "COMENTARIO DE PROVEEDORES", "Payments" (Kreller), notes after the supplier tables.
+Where: "COMMENTS OF SUPPLIERS", "COMENTARIO DE PROVEEDORES", "Payments" (Kreller), notes after the supplier tables. The EC-MEXICO SCORE sentence ("Prompt payments: Suppliers consider the company as a good client…") is not a supplier comment: ignore it here.
 Translate to Spanish and keep every fact (names, numbers, dates, amounts, IDs); do not summarise details away. Join separate items or paragraphs with " | ". If the report has this section but it only says that nothing was found or that the data is not available, return that sentence translated to Spanish (it is the content of the section). Return null only when the document has no such section or mention.
 
 ### litigios  (string | null)

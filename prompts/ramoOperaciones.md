@@ -39,10 +39,14 @@ The document is a commercial credit report. Reports come in different formats an
 ### actividad  (string | null)
 Economic activity or business activity description of the entity as stated in the document. If the value is in another language, translate it to Spanish before returning.
 Synonyms: "actividad", "actividad económica", "activity", "economic activity", "actividad empresarial", "giro del negocio", "rubro".
+EC-MEXICO: it is the first cell of the table "SPECIFIC NAMES OF PRODUCTS/SERVICES/MATERIALS" ("Activity | Detailed Products"), translated and without the letter: "(T) Trade" → "Comercio", "(D) Distributor" → "Distribuidor", "(M) Manufacture" or "M" → "Fabricación", "(S) Services" → "Servicios"; several → joined with " / ". Do not repeat the main activity here.
 
 ### actividadPrincipal  (string | null)
-Main or primary activity of the entity, often stated as corporate purpose or main line of business. If the value is in another language, translate it to Spanish before returning.
-Synonyms: "actividad principal", "main activity", "objeto social", "corporate purpose", "actividad comercial principal", "objeto del negocio", "principal activity".
+Main activity of the entity: ONLY the content of its own row or sentence, complete and translated to Spanish. Nothing else is added.
+Where: "MAIN ACTIVITY | …" (Turkey, Safety), "Main activity | …" (EC-MEXICO), "COMMERCIAL/INDUSTRIAL/SERVICE ACTIVITY | …" (Credit Export), "ACTIVIDAD PRINCIPAL | …"; in Kreller, the sentence of "Activities" that says what the subject does ("The subject is engaged in the manufacture of motorcycles.").
+Keep everything written inside that row, brands included ("Beauty services and sale of beauty products Brands it trades: OLAPEX, OPI."). Do NOT add text from other places: the "CORPORATE PURPOSE" paragraph, product or service lists, trademarks, certifications and other comments go to `comentariosOperaciones`.
+If that row is missing, use the sentence that says what the company does; use the corporate purpose only when there is no other statement of its activity.
+Example: "MAIN ACTIVITY | The company provide telecommunication services (ICT)." → "La empresa presta servicios de telecomunicaciones (TIC)." even if a long "CORPORATE PURPOSE" appears later.
 
 ### categoriaCiiu  (object | null)
 ISIC/CIIU category found in the document. Return an object with two keys, or null if not found:
@@ -52,14 +56,16 @@ Synonyms: "categoría CIIU", "ISIC category", "CIIU category", "categoría ISIC"
 Example: `{ "codigo": 45, "descripcion": "Comercio al por mayor y al por menor; reparación de vehículos automotores" }`
 
 ### claseCiiu  (object | null)
-ISIC/CIIU class found in the document. Return an object with two keys, or null if not found:
+ISIC/CIIU class found in the document. Return an object with three keys, or null if not found:
 - `codigo` (integer | null): the numeric class code (e.g. "4530 - Sale of parts, pieces, and accessories for motor vehicles" → 4530).
 - `descripcion` (string | null): the class description. If in another language, translate it to Spanish before returning.
-Synonyms: "clase CIIU", "ISIC class", "CIIU class", "clase ISIC", "clase de actividad", "ISIC CLASS", "NACE CODE".
-Example: `{ "codigo": 4530, "descripcion": "Venta de partes, piezas y accesorios para vehículos automotores" }`
+- `textoOriginal` (string | null): the class description exactly as written in the document, without the code and NOT translated ("ISIC CLASS | Manufacture of plastic products" → "Manufacture of plastic products").
+When the row has no number, `codigo` is null: never deduce it nor take it from the category or the NACE code.
+Synonyms: "clase CIIU", "ISIC class", "CIIU class", "clase ISIC", "clase de actividad", "ISIC CLASS". The "NACE CODE" row is NOT the ISIC class: it goes to `codigoNace`.
+Example: `{ "codigo": 4530, "descripcion": "Venta de partes, piezas y accesorios para vehículos automotores", "textoOriginal": "Sale of parts, pieces, and accessories for motor vehicles" }`
 
 ### comentariosOperaciones  (string | null)
-Operational comments of the subject that have no specific field: how it operates ("La titular opera 100% directamente"), lists of products and services, brands, number of clients, transport routes and financing of imports/exports, payment facilities, seasonality, certifications.
+Operational comments of the subject that have no specific field: the corporate purpose ("CORPORATE PURPOSE: …" → "Objeto social: …", complete), how it operates ("La titular opera 100% directamente"), lists of products and services, brands, number of clients, transport routes and financing of imports/exports, payment facilities, seasonality, certifications.
 Where: "COMENTARIOS DE OPERACIÓN", "COMMENTS AS TO OPERATIONS", "OPERATIONS" comments, "Activities" (Kreller), EC rows "Brands", "Payment facilities" and "SPECIFIC NAMES OF PRODUCTS/SERVICES/MATERIALS".
 Do not repeat here the data that has its own field (sales and purchase percentages, employees, premises, imports/exports amounts, clients, competitors).
 Translate to Spanish and keep every fact (names, numbers, dates, amounts, IDs); do not summarise details away. Join separate items or paragraphs with " | ". If the report has this section but it only says that nothing was found or that the data is not available, return that sentence translated to Spanish (it is the content of the section). Return null only when the document has no such section or mention.
@@ -193,7 +199,7 @@ Return null when the report only gives a bare number with no qualifier or commen
 Translate to Spanish and keep every fact (names, numbers, dates, amounts, IDs); do not summarise details away. Join separate items or paragraphs with " | ". If the report has this section but it only says that nothing was found or that the data is not available, return that sentence translated to Spanish (it is the content of the section). Return null only when the document has no such section or mention.
 
 ### sector  (integer | null)
-Economic sector of the entity, mapped to an ID from the SECTOR ECONOMICO list below (format: `- ID = description`). Match by the ISIC/CIIU section letter (A–U), the description, or a NACE/CIIU code found in the document (e.g. NACE 22.xx → Manufacturing → section C; NACE 45–47 → Commerce → section G).
+Economic sector of the entity, mapped to an ID from the SECTOR ECONOMICO list below (format: `- ID = description`). Match by the ISIC/CIIU section letter (A–U), the description, or a NACE/CIIU code found in the document (e.g. NACE 22.xx → Manufacturing → section C; NACE 45–47 → Commerce → section G). Most of these reports use the OLD NACE (Rev. 1.1), whose divisions are: 15–37 manufacturing → C, 45 construction → F, 50–52 wholesale and retail trade → G ("51.70", "5141", "51.54" are wholesale, never air transport), 55 hotels and restaurants → I, 60–63 transport → H, 64 communications → J, 65–67 finance → K, 70 real estate → L, 72 computing → J, 73–74 business services → M. The section must agree with the main activity: a company that distributes, imports or sells goods is G; one that manufactures them is C.
 Sections: A Agriculture, B Mining, C Manufacturing, D Electricity/gas, E Water/waste, F Construction, G Wholesale and retail trade, H Transport and storage, I Accommodation and food, J Information and communication, K Financial and insurance, L Real estate, M Professional/scientific, N Administrative and support, O Public administration, P Education, Q Health and social work, R Arts and recreation, S Other services, T Households as employers, U Extraterritorial organizations.
 {{LISTA_47}}
 - null if ambiguous, not mentioned or no option matches.
@@ -264,7 +270,7 @@ Do not copy the EC-MEXICO "Office Hours" row into `comentariosOperaciones`. null
 
 - `sector`, `actividad`, `categoriaCiiu`, `claseCiiu`: "SECTOR", "ACTIVITY", "ISIC CATEGORY", "ISIC CLASS", "NACE code" (use the NACE code to deduce the section letter when the sector is not written).
 - `codigoNace`: "NACE CODE | 74.84", "NACE code | 51.54", "Its NACE code is: 51.60".
-- `actividadPrincipal`: "COMMERCIAL/INDUSTRIAL/SERVICE ACTIVITY", "Main activity", "Activities", "ACTIVIDAD PRINCIPAL"; include products and services lists when they describe the activity.
+- `actividadPrincipal`: "COMMERCIAL/INDUSTRIAL/SERVICE ACTIVITY", "Main activity", "MAIN ACTIVITY", "Activities", "ACTIVIDAD PRINCIPAL": only that row or sentence.
 - `numeroEmpleados` / `numeroEmpleadosDetalle`: "N. OF EMPLOYEES", "Employees" (e.g. "75 approximately" → 75), "There is an average of 10 employees".
 - Sales: "CONDICION DE VENTAS CONTADO" / "CONDICION DE VENTAS CREDITO" / "TERRITORIO VENTAS", "% SALES IN CASH", "% SALES ON CREDIT", "% TERRITORY OF SALES", "% FOREIGN SALES", "Territory of sales". Narrative sentences also count: "Sales are made 100% nationwide. 95% in cash and 5% on credit with terms of 30 days." → ventasNacionalesPorcentaje 100, ventasContadoPorcentaje 95, ventasCreditoPorcentaje 5, credit terms 30 days.
 - Purchases: "Domestic purchases: 10%" → comprasNacionalesPorcentaje 10; "Foreign purchases: 90%" → comprasExtranjeroPorcentaje 90; "% PURCHASES IN CASH / ON CREDIT".
@@ -275,8 +281,11 @@ Do not copy the EC-MEXICO "Office Hours" row into `comentariosOperaciones`. null
 - `competidores`: "Main Competitors", "Competitors", "Competencia".
 - `comentariosOperaciones`: "OPERATIONS" comments, "The company operates 100% directly", transport of imports, payment facilities.
 - `horasOficina`: "Office Hours | Monday to Friday from 9:00 to 18:00 hours" → "Lunes a viernes de 9:00 a 18:00 horas".
-- EC-MEXICO: "MAIN CLIENTS" and "COMPETITORS" are sections with one company per line (`clientes`, `competidores`; drop "among others"); "Its main clients include: …" sentences also count as `clientes`. Premises rows "Location", "Another Administrative office", "Branches", "Warehouse", "Storage" are `locales` (one item each; "Own premises" / "Rented premises" go to the comment). "Brands", "Vehicles", "Payment facilities", "Office Hours", "SPECIFIC NAMES OF PRODUCTS/SERVICES/MATERIALS" and the transport routes of imports/exports go to `comentariosOperaciones` or `actividadPrincipal`. Imports/exports rows like "2026 (January-June) / US$ 12,444,854.19" are partial years: keep the year and put the months in the record.
-- `actividadPrincipal`: also "CORPORATE PURPOSE", product lines, uses, certifications ("The subject has the Certification ISO 9001") and brands ("Brands | …" in EC-MEXICO, "Brands it trades: CARTIER, GUCCI…" in Kreller).
+- EC-MEXICO: "MAIN CLIENTS" and "COMPETITORS" are sections with one company per line (`clientes`, `competidores`; drop "among others"); "Its main clients include: …" sentences also count as `clientes`. Premises rows "Location", "Another Administrative office", "Branches", "Warehouse", "Storage" are `locales` (one item each; "Own premises" / "Rented premises" go to the comment). "Brands", "Payment facilities", "SPECIFIC NAMES OF PRODUCTS/SERVICES/MATERIALS" and the transport routes of imports/exports go to `comentariosOperaciones`. Imports/exports rows like "2026 (January-June) / US$ 12,444,854.19" are partial years: keep the year and put the months in the record.
+- EC-MEXICO purchases: the suppliers of "DOMESTIC SUPPLIERS" / "FOREIGN SUPPLIERS" have their own list in another section. Never copy their names, phones, products or terms into `comprasNacionalesDetalle(s)` / `comprasExtranjeroDetalle(s)`: these only take a text written next to "Domestic purchases: …%" / "Foreign purchases: …%", otherwise null. The lines "% Purchases in cash: 50%" and "% Purchases on credit: 50% (Terms at 15, 30, 60 days)" go to their fields AND also to `comentariosOperaciones` ("Compras al contado: 50% | Compras a crédito: 50% (a 15, 30 y 60 días)").
+- EC-MEXICO `comentariosOperaciones`: do not include "Fixed assets", "Vehicles", "Related Companies", "Office Hours" nor the note "(M) Manufacture; (T) Trade; …": they have their own field or are a legend.
+- Territory of sales: "Sales are made 100% nationwide" → `ventasNacionalesPorcentaje` 100 and `ventasNacionalesDetalle` null ("nationwide" is not a detail). "Sales are made in domestic and foreign market" without figures → both percentages null.
+- `comentariosOperaciones`: also "CORPORATE PURPOSE", product lines, uses, trademarks, certifications ("The subject has the Certification ISO 9001") and brands that are outside the main activity row ("Brands | …" in EC-MEXICO, "Brands it trades: CARTIER, GUCCI…" in Kreller).
 - `comentariosOperaciones`: Credit Export "OPERATIONS.-" paragraph (business hours also go to `horasOficina`, "Operations are carried out 100% directly", number of active clients, import terms and transport, accepted credit cards, "it was not possible to obtain current records on foreign trade operations"); Kreller "Activities" sentences such as "It operates directly.", "It offers services of distribution…", "It has a wide stock of merchandise…", "Imports are made against direct credit at 30 days…", "The names of its main domestic and foreign suppliers could not be obtained…".
 - `clientes` / `competidores`: the names of clients or competitors. Descriptive sentences about the type or number of clients ("Its main clients are drugstore chains, hospitals…", "a list of 150 active clients") go to `comentariosOperaciones`.
 - `importaciones` / `exportaciones`: Kreller "Import operations:" / "Export operations:" with lines "2026 (January-March): US$8,272,105.90" followed by "Countries: Ecuador, USA … (105 operations)." or "2 operations." (one record per year); Credit Export "FOREIGN TRADE" blocks "IMPORTS / YEAR | 2020 (January – March) / AMOUNT | US$… / COUNTRIES | … / NUMBER OF OPERATIONS | …" (one record per block).

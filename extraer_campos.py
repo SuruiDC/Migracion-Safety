@@ -315,7 +315,7 @@ def formatear_legales(datos, campos, monedas, avisos) -> dict:
         for i, c in enumerate(companias):
             id_compania = (ids[i] or {}).get("idCompania") if i < len(ids) else None
             if id_compania is not None:
-                existentes.append({"idCompania": id_compania})
+                existentes.append({"idCompania": id_compania, "empresa": c.get("empresa"), "idFiscal": c.get("idFiscal"), "pais": c.get("pais")})
             else:
                 nuevas.append({k: c.get(k) for k in ("empresa", "idFiscal", "pais", "tipoPersona", "IdTipoDocumento", "telefono")})
         legales["companiasRelacionadas"] = {"existentes": existentes, "nuevas": nuevas}
@@ -366,13 +366,10 @@ def formatear_bancos_proveedores(datos, campos, monedas, avisos) -> dict:
 
     bancos = bp.get("bancos")
     if isinstance(bancos, list) and bancos:
-        ids = coincidencias("api/Banco/obtenerCoincidencias", [{"Nombre": b.get("nombre"), "Pais": b.get("pais")} for b in bancos], avisos)
-        salida = []
-        for i, b in enumerate(bancos):
-            id_banco = (ids[i] or {}).get("idBanco") if i < len(ids) else None
-            comunes = {k: b.get(k) for k in ("numeroCuenta", "sectoristaJefeCuenta", "numerosTelefono")}
-            salida.append({"idBanco": id_banco, **comunes} if id_banco is not None else {"nombre": b.get("nombre"), "pais": b.get("pais"), **comunes})
-        bp["bancos"] = salida
+        # Sin pedir el idBanco al backend: su base puede no ser la de carga y el Id sería el de otro banco.
+        # generar_sql.py busca el banco por nombre y país en la base donde se ejecuta el script.
+        bp["bancos"] = [{k: b.get(k) for k in ("nombre", "pais", "numeroCuenta", "sectoristaJefeCuenta", "numerosTelefono")}
+                        for b in bancos if isinstance(b, dict) and b.get("nombre")]
     return bp
 
 
